@@ -66,7 +66,7 @@ test.describe('Smoke Tests', () => {
         await manualYaml.fill('zone_set: z134\nregion_aggregations:\n  PNW: [p1]\n');
         await page.locator('#parseYamlBtn').click();
         await expect(page.locator('#statusBox')).toHaveText(/This YAML uses z134/);
-        await manualYaml.fill('zone_set: z90\nregion_aggregations:\n  PNW: [WA_W, WA_E]\n');
+        await manualYaml.fill('zone_set: z90\nregion_aggregations:\n  PNW: [WA_W, WA_E]\n  OR: [OR_W, OR_E]\n');
         await page.locator('#parseYamlBtn').click();
         await page.locator('#finalizeManualBtn').click();
         await expect(yaml).toHaveValue(/zone_set: z90/);
@@ -86,11 +86,17 @@ test.describe('Smoke Tests', () => {
         }).toPass({ timeout: 10000 });
 
         await goToWizardStep(page, 7);
-        await expect(page.locator('#generateResourceGroupsBtn')).toBeDisabled();
+        await expect(page.locator('#generateResourceGroupsBtn')).toBeEnabled();
         await goToWizardStep(page, 9);
-        await page.locator('#generateSettingsBtn').click();
-        await page.locator('#settingsFileSelect').selectOption('data.yml');
-        await expect(page.locator('#settingsYamlOut')).toHaveValue(/network_costs_z90.csv/);
+        // Network costs for z90 are computed in the background after finalizing.
+        await expect(async () => {
+            await page.locator('#generateSettingsBtn').click();
+            await page.locator('#settingsFileSelect').selectOption('data.yml');
+            await expect(page.locator('#settingsYamlOut')).toHaveValue(
+                /transmission_cost_table: network_costs_2r_western/,
+                { timeout: 1000 },
+            );
+        }).toPass({ timeout: 30000 });
 
         await goToWizardStep(page, 1);
         await baseZones.selectOption('z134');

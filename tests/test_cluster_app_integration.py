@@ -386,9 +386,11 @@ def _load_real_resource_groups_module():
     return module
 
 
-async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch):
+@pytest.mark.parametrize("zone_set", ["z134", "z90"])
+async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch, zone_set):
     """Generated LCOE parquet files record the network cost dollar year."""
     resource_groups = _load_real_resource_groups_module()
+    app.state.zone_set = zone_set
 
     assignments = pd.DataFrame(
         {
@@ -444,9 +446,8 @@ async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch):
         return element
 
     monkeypatch.setattr(app, "set_resource_group_status", record_status)
-    monkeypatch.setattr(
-        app, "load_fast_interconnection_data", AsyncMock(return_value=None)
-    )
+    load_data = AsyncMock(return_value=None)
+    monkeypatch.setattr(app, "load_fast_interconnection_data", load_data)
     monkeypatch.setattr(app, "fast_assign_cpas", AsyncMock(return_value=assignments))
     monkeypatch.setattr(app, "build_assigned_df", resource_groups.build_assigned_df)
     monkeypatch.setattr(
@@ -470,6 +471,7 @@ async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch):
         error_statuses = [entry for entry in statuses if entry[1] == "error"]
         assert not error_statuses, error_statuses
         assert refreshed, "renewables budget refresh should be scheduled"
+        load_data.assert_awaited_once_with(zone_set)
 
         # Guard against the import itself being dropped (the value is asserted
         # behaviorally below); this is not the dollar-basis behavior assertion.
@@ -495,6 +497,51 @@ async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch):
         app.state.resource_group_files = {}
         app.state.resource_group_assignments = None
         app.state.fast_interconnection_data = None
+
+
+async def test_fast_interconnection_data_loads_selected_zone_set(app, monkeypatch):
+    """Tables come from the zone set's folder; switching zone sets reloads them."""
+    urls = []
+
+    async def fake_fetch(url, **kwargs):
+        urls.append(url)
+        return url
+
+    monkeypatch.setattr(app, "_fetch_parquet_df", fake_fetch)
+    monkeypatch.setattr(app, "_fetch_csv_df", fake_fetch)
+    monkeypatch.setattr(app, "set_resource_group_status", MagicMock())
+
+    await app.load_fast_interconnection_data("z90")
+    assert app.state.fast_interconnection_zone_set == "z90"
+    assert app.state.fast_interconnection_data["candidates"] == (
+        "./fast_interconnection/data/z90/cpa_metro_candidates.parquet"
+    )
+    first_load = len(urls)
+    assert all(url.startswith("./fast_interconnection/data/z90/") for url in urls)
+
+    await app.load_fast_interconnection_data("z90")
+    assert len(urls) == first_load
+
+    await app.load_fast_interconnection_data("z134")
+    assert app.state.fast_interconnection_zone_set == "z134"
+    assert all(
+        url.startswith("./fast_interconnection/data/z134/") for url in urls[first_load:]
+    )
+
+
+@pytest.mark.parametrize("zone_set", ["z134", "z90"])
+def test_fast_interconnection_regions_match_region_set(zone_set):
+    """Interconnection tables use the same base zone IDs as the region inputs."""
+    root = Path(__file__).resolve().parents[1]
+    zones = set(
+        pd.read_csv(root / "data" / "region_sets" / zone_set / "hierarchy.csv")["ba"]
+    )
+    tables = root / "web" / "fast_interconnection" / "data" / zone_set
+    metro_map = pd.read_parquet(tables / "metro_region_map.parquet")
+    sub_map = pd.read_parquet(tables / "substation_metro_region.parquet")
+
+    assert set(metro_map["base_region"]) == zones
+    assert set(sub_map["base_region"]) <= zones
 
 
 @pytest.mark.parametrize("zone_set, zone_count", [("z134", 134), ("z90", 90)])
@@ -582,6 +629,7 @@ async def test_reeds_zone_inputs_support_demand_weighted_clustering(
             "filters": [["zone_set", "in", [zone_set]]],
         }
     assert settings["RESOURCE_GROUPS"][-1] == app.EXISTING_RESOURCE_GROUPS_SAMPLE_PATH
+    assert settings["RESOURCE_GROUPS"][0] == app._get_resource_group_name()
     if zone_set == "z90":
         assert settings["transmission_cost_table"] == "network_costs_z90.csv"
 

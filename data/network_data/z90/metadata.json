@@ -1,0 +1,22 @@
+{
+  "zone_set": "z90",
+  "substations_source": "substations_urban_convex_reeds_z90_20261208.csv",
+  "topology_sources": [
+    "transmission_capacity_reeds_z90_20261208.csv"
+  ],
+  "connections_source": "all_substation_data_temp_20250406.parquet",
+  "excluded_sub_id": 124169,
+  "num_regions": 90,
+  "num_substation_ids": 2600,
+  "num_edges": 369466,
+  "num_case_route_edges": 750,
+  "num_nodes": 672,
+  "num_topology_rows": 400,
+  "notes": [
+    "edges.parquet columns: start_id, dest_id, u (msa_id), v (msa_id), u_base_region, v_base_region, cost ($/MW), dist (km), line_loss_frac, is_hvdc (bool)",
+    "nodes.csv: msa_id (CBSAFP str), pop, base_region",
+    "sub_to_msa.csv: substation_id (int32), msa_id (str)",
+    "topology_base.csv: region_from_base, region_to_base (both directions included)",
+    "No region_aggregations applied here; apply at calc time via settings."
+  ]
+}

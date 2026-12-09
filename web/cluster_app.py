@@ -220,7 +220,9 @@ class AppState:
         self.ccs_disposal_cost_map = {}  # tech_name -> disposal cost override
 
         # Resource groups (Fast interconnection)
-        self.fast_interconnection_data = None  # cached parquet/csv dataframes
+        # Cached parquet/csv dataframes for one zone set at a time (they are large)
+        self.fast_interconnection_data = None
+        self.fast_interconnection_zone_set = None  # zone set of the cached data
         self.resource_group_files = {}  # filename -> bytes or str
         self.resource_group_assignments = None  # cached assignments dataframe
         self.uploaded_lcoe_onshorewind = None  # user-uploaded wind LCOE DataFrame
@@ -280,7 +282,8 @@ class AppState:
 
         # Network cost calculation
         self.network_costs_df = None  # pd.DataFrame result from calc_network
-        self.network_data_cache = None  # (nodes_df, edges_df, topo_df) loaded once
+        # zone_set -> (nodes_df, edges_df, topo_df), each loaded once
+        self.network_data_cache = {}
 
         # Last auto-derived default for the Step 7 "Region Name" input, used to
         # refresh it when regions change while preserving custom user names.
@@ -1360,10 +1363,6 @@ async def switch_zone_set(select, zone_set):
         state.settings_yamls = {}
         populate_settings_file_select()
         update_settings_preview()
-        document.body.classList.toggle("z90-zone", zone_set == "z90")
-        document.getElementById("generateResourceGroupsBtn").disabled = (
-            zone_set == "z90"
-        )
         set_status(f"Ready. Select from {zone_count} base zones.", "info")
     except Exception as exc:
         set_status(f"Could not load {zone_set} base zones: {exc}", "error")
@@ -9232,11 +9231,7 @@ def generate_data_settings():
         "RESOURCE_GROUPS": [
             # Region-specific folder for new-build wind/solar resource groups,
             # included in the export ZIP next to settings/.
-            (
-                "path/to/z90/new/resource/groups"
-                if z90 and not state.resource_group_files
-                else _get_resource_group_name()
-            ),
+            _get_resource_group_name(),
             # Sample path to the existing resource groups (Zenodo deposit) —
             # replace with your local folder.
             EXISTING_RESOURCE_GROUPS_SAMPLE_PATH,
@@ -9417,20 +9412,21 @@ async def _fetch_csv_df(url, **kwargs):
     return pd.read_csv(StringIO(text), **kwargs)
 
 
-async def _ensure_network_data_cache():
-    """Fetch and cache network data files (nodes, edges, topology) on first call.
+async def _ensure_network_data_cache(zone_set):
+    """Fetch and cache one zone set's network data files (nodes, edges, topology).
 
-    Subsequent calls return immediately without re-fetching.  The cache lives in
-    ``state.network_data_cache`` as a ``(nodes_df, edges_df, topo_df)`` tuple.
+    Returns the ``(nodes_df, edges_df, topo_df)`` tuple. Each zone set is fetched
+    once and kept in ``state.network_data_cache`` keyed by zone set.
     """
-    if state.network_data_cache is not None:
-        return
-    nodes_df = await _fetch_csv_df(
-        "./data/network_data/nodes.csv", dtype={"msa_id": str}
-    )
-    edges_df = await _fetch_parquet_df("./data/network_data/edges.parquet")
-    topo_df = await _fetch_csv_df("./data/network_data/topology_base.csv")
-    state.network_data_cache = (nodes_df, edges_df, topo_df)
+    cached = state.network_data_cache.get(zone_set)
+    if cached is not None:
+        return cached
+    base = f"./data/network_data/{zone_set}"
+    nodes_df = await _fetch_csv_df(f"{base}/nodes.csv", dtype={"msa_id": str})
+    edges_df = await _fetch_parquet_df(f"{base}/edges.parquet")
+    topo_df = await _fetch_csv_df(f"{base}/topology_base.csv")
+    state.network_data_cache[zone_set] = (nodes_df, edges_df, topo_df)
+    return state.network_data_cache[zone_set]
 
 
 async def _run_network_cost_calculation():
@@ -9440,13 +9436,12 @@ async def _run_network_cost_calculation():
     via ``set_status`` but does not override a previous clustering success message.
     """
     aggregations = state.region_aggregations
-    if state.zone_set != "z134" or not aggregations:
+    if not aggregations:
         return
     try:
-        await _ensure_network_data_cache()
+        nodes_df, edges_df, topo_df = await _ensure_network_data_cache(state.zone_set)
         if state.region_aggregations is not aggregations:
             return
-        nodes_df, edges_df, topo_df = state.network_data_cache
         settings = {
             "model_regions": list(aggregations),
             "region_aggregations": aggregations,
@@ -9584,9 +9579,20 @@ async def _load_pyodide_package(name: str) -> bool:
     return False
 
 
-async def load_fast_interconnection_data():
-    if state.fast_interconnection_data is not None:
+async def load_fast_interconnection_data(zone_set=None):
+    """Load one zone set's fast-interconnection tables into state.
+
+    Only one zone set is cached at a time because the candidate table is large.
+    """
+    zone_set = zone_set or state.zone_set
+    if (
+        state.fast_interconnection_data is not None
+        and state.fast_interconnection_zone_set == zone_set
+    ):
         return
+    # Free the other zone set's tables before loading these.
+    state.fast_interconnection_data = None
+    state.fast_interconnection_zone_set = None
 
     set_resource_group_status("Loading resource group data...", "info")
     parquet_ready = False
@@ -9618,7 +9624,7 @@ async def load_fast_interconnection_data():
             "error",
         )
         raise Exception(f"Parquet engine not available ({details})")
-    base = "./fast_interconnection/data"
+    base = f"./fast_interconnection/data/{zone_set}"
     data = {}
 
     # Define all files to load with their keys
@@ -9658,6 +9664,7 @@ async def load_fast_interconnection_data():
                 raise
 
     state.fast_interconnection_data = data
+    state.fast_interconnection_zone_set = zone_set
 
 
 def _get_resource_group_name():
@@ -9697,20 +9704,13 @@ def _update_resource_group_list():
 
 
 async def _generate_resource_groups():
-    if state.zone_set == "z90":
-        set_resource_group_status(
-            "Built-in resource group generation is available for z134. "
-            "Upload z90 LCOE files in Renewables.",
-            "info",
-        )
-        return
     aggregations = state.region_aggregations
     try:
         if not aggregations:
             set_resource_group_status("Run region clustering first (Step 1).", "error")
             return
 
-        await load_fast_interconnection_data()
+        await load_fast_interconnection_data(state.zone_set)
         if state.region_aggregations is not aggregations:
             return
 
@@ -10659,8 +10659,7 @@ def on_download_all_settings(event):
         if state.zone_set == "z90":
             data_sources += (
                 "\n## Inputs for ReEDS z90\n\n"
-                "Supply z90 network costs and matching renewable resource groups and profiles "
-                "at the paths in data.yml. The combined existing hydro groups cover both zone sets. "
+                "The combined existing hydro groups cover both zone sets. "
                 "Existing wind and solar groups in the upstream bundle cover z134.\n"
             )
         zipf.writestr(DATA_SOURCES_FILENAME, data_sources)
