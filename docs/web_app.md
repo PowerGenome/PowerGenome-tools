@@ -70,13 +70,15 @@ Both ReEDS options load their own county-based boundaries, hierarchy, transmissi
 
 Switching zone sets clears the current selections and region definitions. **Copy** or **Download YAML** first to keep your work. Generated region YAML includes `zone_set` and preserves the original ReEDS IDs, including IDs such as `WA_W`. To reopen it, choose the matching zone set and paste it into the Manual editor.
 
-Existing Plants and ESR Policies use the selected zone set. Built-in network costs and geospatial resource-group generation are available for z134. With z90, upload matching wind and solar LCOE tables in Renewables and supply network costs and matching resource-group data separately. The z90 export identifies the remaining regional inputs with z90-specific paths, including distributed PV and regional cost multipliers.
+Existing Plants and ESR Policies use the selected zone set. Built-in network costs and geospatial resource-group generation are available for z134. With z90, upload matching wind and solar LCOE tables in Renewables and supply network costs and matching resource-group data separately. The existing hydro groups cover both zone sets. The upstream existing wind and solar groups cover z134.
 
-New settings exports filter the combined PowerGenome-data plant, load, and transmission tables by `zone_set`. Use a data build with that column in all three tables. A saved workflow reopens with its recorded zone set. Older workflows default to z134. The Pacific Northwest hydro default uses the z90 zones that contain counties from the original z134 p1–p7 footprint.
+New settings exports filter the combined PowerGenome-data plant, load, transmission, fuel prices, distributed PV capacity and profiles, and regional cost multipliers by `zone_set`. Use the branch for PowerGenome-data PR #41 or a release that includes it. The z134-only core download predates the combined tables. [PowerGenome-data PR #41](https://github.com/gschivley/PowerGenome-data/pull/41)
+
+A saved workflow reopens with its recorded zone set. Older workflows default to z134. The Pacific Northwest hydro default uses the z90 zones that contain counties from the original z134 p1–p7 footprint.
 
 ### Rebuilding the ReEDS map inputs
 
-`scripts/build_reeds_region_sets.py` regenerates the browser assets in `data/region_sets/`. It uses a pinned ReEDS checkout, the Census county shapefile ZIP, the combined transmission CSV and hourly load Parquet, and a multi-zone plant map. The combined inputs can be regenerated using PowerGenome-data's ReEDS load and transmission builders. [Pinned ReEDS revision](https://github.com/ReEDS-Model/ReEDS/tree/5bdbb89b31727c7f6eb55b93a56d14f8c3132890/inputs/zones), [2022 Census 1:500,000 county shapefile ZIP](https://www2.census.gov/geo/tiger/GENZ2022/shp/cb_2022_us_county_500k.zip), [PowerGenome-data input build](https://github.com/gschivley/PowerGenome-data/pull/31). This build uses the PowerGenome-data plant map from the local `gschivley-z90-hydro-profiles` revision `d6f2711`.
+`scripts/build_reeds_region_sets.py` regenerates the browser assets in `data/region_sets/`. It uses a pinned ReEDS checkout, the Census county shapefile ZIP, the combined transmission CSV and hourly load Parquet, and the shared generator fleet and multi-zone plant map. The combined inputs can be regenerated using PowerGenome-data's ReEDS load and transmission builders. [Pinned ReEDS revision](https://github.com/ReEDS-Model/ReEDS/tree/5bdbb89b31727c7f6eb55b93a56d14f8c3132890/inputs/zones), [2022 Census 1:500,000 county shapefile ZIP](https://www2.census.gov/geo/tiger/GENZ2022/shp/cb_2022_us_county_500k.zip), [PowerGenome-data input build](https://github.com/gschivley/PowerGenome-data/pull/31).
 
 ```bash
 uv run python scripts/build_reeds_region_sets.py \
@@ -86,6 +88,13 @@ uv run python scripts/build_reeds_region_sets.py \
 ```
 
 The builder verifies county memberships against ReEDS zone hashes, joins county geometry by FIPS, and dissolves boundaries by zone. It keeps zone IDs in ReEDS' original case, filters transmission by zone set, and sums hourly `EER2025_IRAlow` load to annual 2050 MWh by zone and weather year. It also splits plant assignments by zone set and sums the pinned ReEDS county populations by zone and state for ESR weighting. The GeoJSON is simplified for the map.
+
+To refresh the fleet and plant maps using the existing zone hierarchies, run the command below. The shared fleet is written alongside `region_sets/`. These browser files use the fleet from PowerGenome-data PR #39, as included in PR #41 at `e4bb465`. [Fleet refresh](https://github.com/gschivley/PowerGenome-data/pull/39), [Pinned PowerGenome-data inputs](https://github.com/gschivley/PowerGenome-data/tree/e4bb4654206b88c7ebf4a06fc4c707eb393be57a/data)
+
+```bash
+uv run python scripts/build_reeds_region_sets.py --plants-only \
+  --pg-data-dir /path/to/PowerGenome-data/data
+```
 
 ### Why Regions Matter
 

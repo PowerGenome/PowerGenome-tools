@@ -9239,11 +9239,7 @@ def generate_data_settings():
             ),
             # Sample path to the existing resource groups (Zenodo deposit) —
             # replace with your local folder.
-            (
-                "path/to/z90/existing/resource/groups"
-                if z90
-                else EXISTING_RESOURCE_GROUPS_SAMPLE_PATH
-            ),
+            EXISTING_RESOURCE_GROUPS_SAMPLE_PATH,
         ],
         "RESOURCE_GROUP_PROFILES": "path/to/resource/profiles/folder",
         "data_location": ["path/to/your/primary/data/folder"],
@@ -9253,7 +9249,7 @@ def generate_data_settings():
         "resource_cost_table": "technology_costs_atb.parquet",
         "operational_constraints_table": "operational_constraints_reeds.csv",
         "transmission_constraints_table": zone_table("transmission_capacity_reeds.csv"),
-        "fuel_price_table": "fuel_prices.parquet",
+        "fuel_price_table": zone_table("fuel_prices.parquet"),
         "dollar_year_table": "dollar_year_adjustment.csv",
         "transmission_cost_table": (
             _build_network_costs_filename()
@@ -9261,21 +9257,9 @@ def generate_data_settings():
             else ("network_costs_z90.csv" if z90 else "network_costs.csv")
         ),
         "demand_table": zone_table("reeds_load_transformed.parquet"),
-        "regional_cost_factor_table": (
-            "regional_cost_multipliers_z90.csv"
-            if z90
-            else "regional_cost_multipliers.csv"
-        ),
-        "distributed_capacity_table": (
-            "distributed_capacity_z90.parquet"
-            if z90
-            else "distributed_capacity.parquet"
-        ),
-        "distributed_profile_table": (
-            "distributed_profiles_z90.parquet"
-            if z90
-            else "distributed_profiles.parquet"
-        ),
+        "regional_cost_factor_table": zone_table("regional_cost_multipliers.csv"),
+        "distributed_capacity_table": zone_table("distributed_capacity.parquet"),
+        "distributed_profile_table": zone_table("distributed_profiles.parquet"),
     }
     return yaml.dump(out, default_flow_style=False, sort_keys=False) + (
         "\n"
@@ -10665,15 +10649,19 @@ def on_download_all_settings(event):
         # Bundle the input-data download instructions so they travel with settings.
         data_sources = render_data_sources_md() + (
             "\n## ReEDS zone inputs\n\n"
-            "Use a PowerGenome-data build with zone_set columns in the plant map, "
-            "hourly demand, and transmission constraints. See data.yml for the selected filters.\n"
+            "Use the combined PowerGenome-data inputs from "
+            "[PR #41](https://github.com/gschivley/PowerGenome-data/pull/41) or a release "
+            "that includes them. See data.yml for the zone_set filters on plant assignments, "
+            "hourly demand, transmission constraints, fuel prices, distributed PV, and "
+            "regional cost multipliers. The z134-only Zenodo core files listed above "
+            "predate those filters.\n"
         )
         if state.zone_set == "z90":
             data_sources += (
                 "\n## Inputs for ReEDS z90\n\n"
-                "Supply z90 network costs, renewable resource groups and profiles, "
-                "distributed PV tables, and regional cost multipliers at the paths in data.yml. "
-                "The z90 filenames for missing files are placeholders.\n"
+                "Supply z90 network costs and matching renewable resource groups and profiles "
+                "at the paths in data.yml. The combined existing hydro groups cover both zone sets. "
+                "Existing wind and solar groups in the upstream bundle cover z134.\n"
             )
         zipf.writestr(DATA_SOURCES_FILENAME, data_sources)
 

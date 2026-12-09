@@ -527,6 +527,9 @@ async def test_reeds_zone_inputs_support_demand_weighted_clustering(
     assert len(geojson["features"]) == zone_count
     assert set(plants["region"]) == set(hierarchy["ba"])
     assert len(plants) == plants["plant_id"].nunique()
+    fleet = pd.read_csv(data_dir / "reeds_generators_transformed.csv")
+    assert set(fleet["plant_id"]) <= set(plants["plant_id"])
+    assert not fleet.duplicated(["plant_id", "generator_id"]).any()
     assert len(population) == zone_count
     assert (
         population.groupby("st")["frac_of_state_pop"].sum().sub(1).abs().max() < 1e-10
@@ -564,12 +567,21 @@ async def test_reeds_zone_inputs_support_demand_weighted_clustering(
     assert exported["zone_set"] == zone_set
     assert exported["region_aggregations"] == aggregations
     settings = yaml.safe_load(app.generate_data_settings())
-    for table in (
-        "plant_region_table",
-        "demand_table",
-        "transmission_constraints_table",
-    ):
-        assert settings[table]["filters"] == [["zone_set", "in", [zone_set]]]
+    zonal_tables = {
+        "plant_region_table": "plant_region_map.csv",
+        "demand_table": "reeds_load_transformed.parquet",
+        "transmission_constraints_table": "transmission_capacity_reeds.csv",
+        "fuel_price_table": "fuel_prices.parquet",
+        "regional_cost_factor_table": "regional_cost_multipliers.csv",
+        "distributed_capacity_table": "distributed_capacity.parquet",
+        "distributed_profile_table": "distributed_profiles.parquet",
+    }
+    for table, filename in zonal_tables.items():
+        assert settings[table] == {
+            "table_name": filename,
+            "filters": [["zone_set", "in", [zone_set]]],
+        }
+    assert settings["RESOURCE_GROUPS"][-1] == app.EXISTING_RESOURCE_GROUPS_SAMPLE_PATH
     if zone_set == "z90":
         assert settings["transmission_cost_table"] == "network_costs_z90.csv"
 

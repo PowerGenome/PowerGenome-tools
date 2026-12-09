@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from shutil import copyfile
 
 import geopandas as gpd
 import pandas as pd
@@ -16,12 +17,44 @@ DEMAND_YEAR = 2050
 DEMAND_SCENARIO = "EER2025_IRAlow"
 
 
-def build_region_sets(reeds_dir, counties_path, pg_data_dir, output_dir):
-    counties = gpd.read_file(counties_path, columns=["GEOID"]).to_crs(5070)
-    transmission = pd.read_csv(pg_data_dir / "transmission_capacity_reeds.csv")
+def build_plant_inputs(pg_data_dir, output_dir):
+    """Refresh the shared fleet and split its plant assignments by zone set."""
+    fleet_source = pg_data_dir / "reeds_generators_transformed.csv"
+    fleet_ids = pd.read_csv(fleet_source, usecols=["plant_id"])["plant_id"]
+    if fleet_ids.empty or fleet_ids.isna().any():
+        raise ValueError("The generator fleet must have a plant ID for every record")
     plants = pd.read_csv(pg_data_dir / "plant_region_map.csv")
     if not {"plant_id", "region", "zone_set"} <= set(plants.columns):
         raise ValueError("PowerGenome-data plant_region_map.csv must include zone_set")
+
+    plant_maps = {}
+    for zone_set in ZONE_COUNTS:
+        target = output_dir / zone_set
+        hierarchy = pd.read_csv(target / "hierarchy.csv", usecols=["ba"])
+        plant_map = plants.loc[plants["zone_set"] == zone_set, ["plant_id", "region"]]
+        if (
+            plant_map.isna().any().any()
+            or plant_map["plant_id"].duplicated().any()
+            or not set(plant_map["region"]) <= set(hierarchy["ba"])
+        ):
+            raise ValueError(f"{zone_set}: invalid plant assignments")
+        unmapped = set(fleet_ids) - set(plant_map["plant_id"])
+        if unmapped:
+            raise ValueError(
+                f"{zone_set}: {len(unmapped)} fleet plants lack assignments"
+            )
+        plant_maps[target] = plant_map.sort_values("plant_id")
+
+    for target, plant_map in plant_maps.items():
+        plant_map.to_csv(target / "plant_region_map.csv", index=False)
+    fleet_output = output_dir.parent / fleet_source.name
+    if fleet_output.resolve() != fleet_source.resolve():
+        copyfile(fleet_source, fleet_output)
+
+
+def build_region_sets(reeds_dir, counties_path, pg_data_dir, output_dir):
+    counties = gpd.read_file(counties_path, columns=["GEOID"]).to_crs(5070)
+    transmission = pd.read_csv(pg_data_dir / "transmission_capacity_reeds.csv")
     inputs = reeds_dir / "inputs"
     population = pd.read_csv(
         inputs / "disaggregation/county_population.csv", dtype={"FIPS": str}
@@ -53,15 +86,6 @@ def build_region_sets(reeds_dir, counties_path, pg_data_dir, output_dir):
             raise ValueError(
                 f"{zone_set}: inconsistent ReEDS hierarchy and county membership"
             )
-
-        plant_map = plants.loc[plants["zone_set"] == zone_set, ["plant_id", "region"]]
-        if (
-            plant_map.empty
-            or plant_map.isna().any().any()
-            or plant_map["plant_id"].duplicated().any()
-            or not set(plant_map["region"]) <= regions
-        ):
-            raise ValueError(f"{zone_set}: invalid plant assignments")
 
         zonal_pop = membership.merge(population, on="FIPS", how="left", validate="1:1")
         if zonal_pop[["total_population", "state"]].isna().any().any():
@@ -141,9 +165,6 @@ def build_region_sets(reeds_dir, counties_path, pg_data_dir, output_dir):
             json.dumps(geojson, separators=(",", ":")) + "\n", encoding="utf-8"
         )
         hierarchy.to_csv(target / "hierarchy.csv", index=False)
-        plant_map.sort_values("plant_id").to_csv(
-            target / "plant_region_map.csv", index=False
-        )
         weights.to_csv(target / "state-pop-fraction.csv", index=False)
         links.to_csv(target / "transmission_capacity_reeds.csv", index=False)
         demand["sum"].rename("annual_demand_mwh").round(3).to_csv(
@@ -153,12 +174,23 @@ def build_region_sets(reeds_dir, counties_path, pg_data_dir, output_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reeds-dir", type=Path, required=True)
-    parser.add_argument("--counties", type=Path, required=True)
+    parser.add_argument("--reeds-dir", type=Path)
+    parser.add_argument("--counties", type=Path)
+    parser.add_argument(
+        "--plants-only",
+        action="store_true",
+        help="Refresh the shared fleet and plant maps using existing zone hierarchies",
+    )
     parser.add_argument("--pg-data-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, default=Path("data/region_sets"))
     args = parser.parse_args()
-    build_region_sets(args.reeds_dir, args.counties, args.pg_data_dir, args.output_dir)
+    if not args.plants_only:
+        if args.reeds_dir is None or args.counties is None:
+            parser.error("--reeds-dir and --counties are required for a full build")
+        build_region_sets(
+            args.reeds_dir, args.counties, args.pg_data_dir, args.output_dir
+        )
+    build_plant_inputs(args.pg_data_dir, args.output_dir)
 
 
 if __name__ == "__main__":
