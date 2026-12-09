@@ -241,8 +241,32 @@ def _path_metrics(graph: nx.Graph, path: list) -> dict:
     }
 
 
+class _EdgesByRegionPair:
+    """Edges grouped once by ``(region_u, region_v)``.
+
+    Scanning the full edge table for every region pair is slow on the full
+    network, so lookups go through this index instead.
+    """
+
+    def __init__(self, edges: pd.DataFrame):
+        self._empty = edges.iloc[0:0]
+        self._groups = {
+            key: group
+            for key, group in edges.groupby(
+                ["region_u", "region_v"], sort=False, observed=True
+            )
+        }
+
+    def between(self, keys: list[tuple[str, str]]) -> pd.DataFrame:
+        """Edges for the given ``(region_u, region_v)`` keys, in their original order."""
+        parts = [self._groups[key] for key in keys if key in self._groups]
+        if not parts:
+            return self._empty
+        return parts[0] if len(parts) == 1 else pd.concat(parts).sort_index()
+
+
 def _compute_intraregional_adders(
-    edges: pd.DataFrame,
+    edge_index: _EdgesByRegionPair,
     major_by_region: dict[str, set],
     msa_pop: pd.Series,
 ) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
@@ -261,13 +285,12 @@ def _compute_intraregional_adders(
         if len(major_msas) < 2:
             continue
 
-        region_edges = edges[
-            (edges["region_u"] == region)
-            & (edges["region_v"] == region)
-            & edges["u"].isin(major_msas)
-            & edges["v"].isin(major_msas)
-            & (edges["u"] != edges["v"])
-        ].copy()
+        within = edge_index.between([(region, region)])
+        region_edges = within[
+            within["u"].isin(major_msas)
+            & within["v"].isin(major_msas)
+            & (within["u"] != within["v"])
+        ]
 
         if region_edges.empty:
             continue
@@ -363,28 +386,6 @@ def _compute_intraregional_adders(
     return cost_adder, loss_adder, dist_adder
 
 
-class _EdgesByRegionPair:
-    """Edges grouped once by ``(region_u, region_v)``.
-
-    Scanning the full edge table for every region pair is slow on the full
-    network, so lookups go through this index instead.
-    """
-
-    def __init__(self, edges: pd.DataFrame):
-        self._empty = edges.iloc[0:0]
-        self._groups = {
-            key: group
-            for key, group in edges.groupby(["region_u", "region_v"], sort=False)
-        }
-
-    def between(self, keys: list[tuple[str, str]]) -> pd.DataFrame:
-        """Edges for the given ``(region_u, region_v)`` keys, in their original order."""
-        parts = [self._groups[key] for key in keys if key in self._groups]
-        if not parts:
-            return self._empty
-        return parts[0] if len(parts) == 1 else pd.concat(parts).sort_index()
-
-
 def _interregional_fallback(
     edge_index: _EdgesByRegionPair,
     start_region: str,
@@ -435,14 +436,13 @@ def _interregional_fallback(
 
 def _assemble_interregional_rows(
     topology: pd.DataFrame,
-    edges: pd.DataFrame,
+    edge_index: _EdgesByRegionPair,
     major_by_region: dict[str, set],
     cost_adder: dict[str, float],
     loss_adder: dict[str, float],
     dist_adder: dict[str, float],
 ) -> list[dict]:
     """Return one result dict per directed region pair in *topology*."""
-    edge_index = _EdgesByRegionPair(edges)
     inter_rows = []
     for row in topology.itertuples(index=False):
         start_region = row.start_region
@@ -568,11 +568,12 @@ def calculate_network_from_frames(
     nodes, edges, topology = apply_region_mapping(nodes, edges, topology_base, settings)
     topology = _finalize_topology(topology, edges, settings)
     major_by_region, msa_pop = _get_major_msas(nodes, pop_threshold)
+    edge_index = _EdgesByRegionPair(edges)
     cost_adder, loss_adder, dist_adder = _compute_intraregional_adders(
-        edges, major_by_region, msa_pop
+        edge_index, major_by_region, msa_pop
     )
     inter_rows = _assemble_interregional_rows(
-        topology, edges, major_by_region, cost_adder, loss_adder, dist_adder
+        topology, edge_index, major_by_region, cost_adder, loss_adder, dist_adder
     )
 
     result = pd.DataFrame(inter_rows)
