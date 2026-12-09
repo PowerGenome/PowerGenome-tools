@@ -57,6 +57,36 @@ Each step builds on the previous ones, with the Regions step being the foundatio
 
 The Regions step allows you to define model regions using two different approaches: **Automatic Clustering** (algorithm-driven) or **Manual Definition** (user-controlled). This is the foundation of your PowerGenome model configuration, determining how plants are aggregated and how model boundaries are defined.
 
+### Choose Base Zones
+
+**Base Zones** sets the geography the map and the two region definition modes use. Choose a zone set before selecting areas or pasting YAML.
+
+| Base zones | Available workflow |
+| --- | --- |
+| **ReEDS z134** (default) | Full settings wizard using the 134-zone county footprints |
+| **ReEDS z90** | Wizard steps and settings export with the 90-zone county footprints. Supply network costs and resource groups separately. |
+
+Both ReEDS options load their own county-based boundaries, hierarchy, transmission links, 2050 annual demand weights, plant assignments, and population weights. The transmission and demand inputs come from the same PowerGenome-data build. The hierarchy selector offers the categories available for the selected zone set. z134 also includes Census Division and NERC - latest.
+
+Switching zone sets clears the current selections and region definitions. **Copy** or **Download YAML** first to keep your work. Generated region YAML includes `zone_set` and preserves the original ReEDS IDs, including IDs such as `WA_W`. To reopen it, choose the matching zone set and paste it into the Manual editor.
+
+Existing Plants and ESR Policies use the selected zone set. Built-in network costs and geospatial resource-group generation are available for z134. With z90, upload matching wind and solar LCOE tables in Renewables and supply network costs and matching resource-group data separately. The z90 export identifies the remaining regional inputs with z90-specific paths, including distributed PV and regional cost multipliers.
+
+New settings exports filter the combined PowerGenome-data plant, load, and transmission tables by `zone_set`. Use a data build with that column in all three tables. A saved workflow reopens with its recorded zone set. Older workflows default to z134. The Pacific Northwest hydro default uses the z90 zones that contain counties from the original z134 p1–p7 footprint.
+
+### Rebuilding the ReEDS map inputs
+
+`scripts/build_reeds_region_sets.py` regenerates the browser assets in `data/region_sets/`. It uses a pinned ReEDS checkout, the Census county shapefile ZIP, the combined transmission CSV and hourly load Parquet, and a multi-zone plant map. The combined inputs can be regenerated using PowerGenome-data's ReEDS load and transmission builders. [Pinned ReEDS revision](https://github.com/ReEDS-Model/ReEDS/tree/5bdbb89b31727c7f6eb55b93a56d14f8c3132890/inputs/zones), [2022 Census 1:500,000 county shapefile ZIP](https://www2.census.gov/geo/tiger/GENZ2022/shp/cb_2022_us_county_500k.zip), [PowerGenome-data input build](https://github.com/gschivley/PowerGenome-data/pull/31). This build uses the PowerGenome-data plant map from the local `gschivley-z90-hydro-profiles` revision `d6f2711`.
+
+```bash
+uv run python scripts/build_reeds_region_sets.py \
+  --reeds-dir /path/to/ReEDS \
+  --counties /path/to/cb_2022_us_county_500k.zip \
+  --pg-data-dir /path/to/PowerGenome-data/data
+```
+
+The builder verifies county memberships against ReEDS zone hashes, joins county geometry by FIPS, and dissolves boundaries by zone. It keeps zone IDs in ReEDS' original case, filters transmission by zone set, and sums hourly `EER2025_IRAlow` load to annual 2050 MWh by zone and weather year. It also splits plant assignments by zone set and sums the pinned ReEDS county populations by zone and state for ESR weighting. The GeoJSON is simplified for the map.
+
 ### Why Regions Matter
 
 Model regions are the fundamental geographic units in capacity expansion models. Each region defines:
@@ -99,7 +129,7 @@ The Regions step offers two modes for defining model regions:
 * You want to match regions from previous studies or external requirements
 
 !!! tip
-    Both modes produce identical outputs for downstream steps. Once regions are defined (either automatically or manually), plant clustering, transmission lines, and YAML generation work exactly the same way.
+    Both modes produce the same YAML format for a given zone set. Finalized regions pass to the rest of the settings wizard.
 
 ### Automatic Clustering
 
@@ -324,14 +354,14 @@ The **Grouping Column** determines how BAs are initially partitioned before clus
 | Option | Groups | Details | Strengths | Weaknesses | Best For |
 | -------- | -------- | --------- | ----------- | ----------- | ---------- |
 | **NERC - latest** (`nercr-latest`, Default) | NERC regions | Uses the latest NERC regional definitions in the hierarchy data | Current NERC boundaries; suitable default for new analyses | Results may differ from older studies that used previous definitions | New analyses and current planning studies |
-| **NERC - legacy** (`nercr`) | NERC regions | Uses legacy NERC regional definitions in the hierarchy data | Supports comparisons with older studies | Not the current default | Reproducing older analyses |
+| **NERC** (`nercr`) | NERC regions | Uses legacy NERC regional definitions in the hierarchy data | Supports comparisons with older studies | Not the current default | Reproducing older analyses |
 | **Transmission Group** | 18 | ~7 BAs per group (median 6) | More balanced regions; aligns with ISOs/RTOs; better convergence | None significant | Most general analyses; grid-operational alignment |
 | **Transmission Region** | 11 | ~12 BAs per group (median 11) | Still grid-aligned; moderate flexibility | Large NorthernGrid group in WECC can lead to unbalanced regions in national studies | Broader transmission boundaries |
 | **Interconnect** | 3 | ~45 BAs per group (median 35) | None noted | Highly imbalanced regions; misses operational detail | Rarely used |
 | **Census Division** | 9 | ~15 BAs per group (median 17) | Regional policy rollups | Doesn't reflect grid ops; splits transmission clusters | High-level regional summaries |
 | **State** | 48 | ~3 BAs per group (median 2) | Aligns to state policy boundaries | Doesn't reflect grid ops; splits transmission clusters | State-level policy analysis |
 
-**Recommendation**: Use **NERC - latest** (default) for new analyses. Use **NERC - legacy** when reproducing results based on the previous NERC definitions; use **Transmission Group** or **Transmission Region** when ISO/RTO-aligned boundaries are more appropriate.
+**Recommendation**: Use **NERC - latest** (default) for new analyses. Use **NERC** when reproducing results based on the previous NERC definitions; use **Transmission Group** or **Transmission Region** when ISO/RTO-aligned boundaries are more appropriate.
 
 ### Choosing a Clustering Algorithm and Target
 
@@ -1027,7 +1057,7 @@ The result is a model that can make realistic decisions about which wind and sol
 
 ### Inputs
 
-* **Annual demand CSV**: The app loads `web/data/reeds_annual_demand_2050.csv` at startup. It must contain `region`, `weather_year`, and `annual_demand_mwh` columns. The `region` values are BA IDs (lowercase). The app averages demand across weather years for each BA, then sums BA demand within each model region.
+* **Annual demand CSV**: The app loads `reeds_annual_demand_2050.csv` from the selected zone set in `data/region_sets/`. It contains `region`, `weather_year`, and `annual_demand_mwh` columns. The `region` values are ReEDS zone IDs. The app averages demand across weather years for each BA, then sums BA demand within each model region.
 * **Wind share (%)** and **Solar share (%)**: Percent of each region's annual demand used to select wind and solar resources. Shares apply to every model region. For example, 100% means "include enough wind capacity to generate 100% of annual regional demand at average capacity factor."
 * **Average resource size (MW/resource)**: Used to convert selected wind/solar capacity into suggested budget counts. Defaults are 2,000 MW/resource for wind and 5,000 MW/resource for solar. These values are editable, and suggested budgets refresh from the updated inputs.
 * **Wind/Solar budget counts**: Users can edit wind and solar budget totals directly. Leaving a budget blank uses the suggested value.

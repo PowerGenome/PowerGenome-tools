@@ -49,7 +49,7 @@ function parseRegionAggregations(yamlText: string): RegionAggregations {
 
 async function readTransgrpByBa(page: Page): Promise<Record<string, string>> {
     return page.evaluate(async () => {
-        const response = await fetch('/data/hierarchy.csv');
+        const response = await fetch('/data/region_sets/z134/hierarchy.csv');
         const csvText = await response.text();
         const [headerLine, ...rows] = csvText.trim().split(/\r?\n/);
         const headers = headerLine.split(',');

@@ -4,7 +4,7 @@
  * Changes introduced with the hierarchy update:
  *  - Default selected option changed from "transgrp" to "nercr-latest"
  *  - New option: "NERC - latest (nercr-latest)"
- *  - Renamed option: "NERC - legacy (nercr)" (was "NERC Region (nercr)")
+ *  - Renamed option: "NERC" (was "NERC Region (nercr)")
  */
 
 import { test, expect } from '@playwright/test';
@@ -39,10 +39,10 @@ test.describe('Grouping Column selector', () => {
         await expect(option).toHaveText('NERC - latest (nercr-latest)');
     });
 
-    test('nercr option exists with legacy label', async () => {
+    test('nercr option is labeled NERC', async () => {
         const option = groupingSelect().locator('option[value="nercr"]');
         await expect(option).toBeAttached();
-        await expect(option).toHaveText('NERC - legacy (nercr)');
+        await expect(option).toHaveText('NERC');
     });
 
     test('transgrp option still exists', async () => {
@@ -59,7 +59,7 @@ test.describe('Grouping Column selector', () => {
         await expect(groupingSelect()).toHaveValue('transgrp');
     });
 
-    test('can switch grouping to nercr (legacy) without error', async () => {
+    test('can switch grouping to nercr without error', async () => {
         await groupingSelect().selectOption('nercr');
         await expect(groupingSelect()).toHaveValue('nercr');
     });

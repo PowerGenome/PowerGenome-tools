@@ -145,7 +145,7 @@ Demand-based edge weighting addresses this by inflating the edge weights of low-
 
 ### Data Source
 
-Boost factors are derived from `data/reeds_annual_demand_2050.csv`, which contains ReEDS 2050 projected annual demand (MWh) by BA and weather year. The per-BA value used is the **average demand across all weather years** in that file.
+Boost factors are derived from `data/region_sets/<zone_set>/reeds_annual_demand_2050.csv`, which contains ReEDS 2050 projected annual demand (MWh) by BA and weather year. The per-BA value used is the **average demand across all weather years** in that file.
 
 ### Boost Factor Calculation
 

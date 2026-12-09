@@ -138,51 +138,21 @@ def app(cluster_app_module):
 @pytest.mark.asyncio
 async def test_load_data_success(app):
     """Test successful data loading with mocked fetch."""
-    # Define mock CSV content
-    hierarchy_csv = "ba,st,nercr,transgrp,transreg,interconnect,country\nISONE,MA,NPCC,New England,Northeast,Eastern,USA"
-    transmission_csv = "region_from,region_to,firm_ttc_mw\nISONE,NY,1000"
-    plant_csv = "plant_id,capacity_mw,technology,region\n1,100,Nuclear,ISONE"
-    plant_map_csv = "plant_id,region\n1,ISONE"
-    demand_csv = "region,weather_year,annual_demand_mwh\nisone,2012,50000"
+    contents = {
+        "./data/reeds_generators_transformed.csv": (
+            "plant_id,capacity_mw,technology,region\n1,100,Nuclear,p1"
+        ),
+        "./data/state_policies/rectable.csv": ",wa\nwa,1",
+    }
 
-    # Setup fetch mock side effects
-    async def mock_fetch_side_effect(url):
-        mock_resp = MagicMock()
-        mock_resp.ok = True
-        if "hierarchy.csv" in url:
-            mock_resp.text.return_value = hierarchy_csv
-        elif "transmission_capacity_reeds.csv" in url:
-            mock_resp.text.return_value = transmission_csv
-        elif "reeds_generators_transformed.csv" in url:
-            mock_resp.text.return_value = plant_csv
-        elif "plant_region_map.csv" in url:
-            mock_resp.text.return_value = plant_map_csv
-        elif "reeds_annual_demand_2050.csv" in url:
-            mock_resp.text.return_value = demand_csv
-        else:
-            mock_resp.text.return_value = ""
-        mock_resp.text = AsyncMock(return_value=mock_resp.text.return_value)
-        return mock_resp
+    async def fetch_asset(url):
+        return MagicMock(ok=True, text=AsyncMock(return_value=contents[url]))
 
-    app._test_mocks["fetch"].side_effect = mock_fetch_side_effect
-
-    # Run load_data
+    app._test_mocks["fetch"].side_effect = fetch_asset
     await app.load_data()
 
-    # Verify state populated
-    assert app.state.hierarchy_df is not None
-    assert len(app.state.hierarchy_df) == 1
-    assert app.state.hierarchy_df.iloc[0]["ba"] == "ISONE"
-
-    assert app.state.transmission_df is not None
-    assert len(app.state.transmission_df) == 1
-
-    assert app.state.plants_df is not None
-    assert len(app.state.plants_df) == 1
-
-    assert app.state.reeds_annual_demand_df is not None
-    assert "isone" in app.state.reeds_annual_demand_avg
-    assert app.state.reeds_annual_demand_avg["isone"] == 50000
+    assert app.state.plants_df["plant_id"].tolist() == [1]
+    assert app.state.rectable_df.loc["wa", "wa"] == 1
 
 
 @pytest.mark.asyncio
@@ -200,7 +170,9 @@ async def test_load_data_failure(app):
     app._test_mocks["fetch"].side_effect = mock_fetch_failure
 
     # Should raise exception
-    with pytest.raises(Exception, match="Failed to load hierarchy.csv"):
+    with pytest.raises(
+        Exception, match="Failed to load CSV: ./data/reeds_generators_transformed.csv"
+    ):
         await app.load_data()
 
 
@@ -523,3 +495,99 @@ async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch):
         app.state.resource_group_files = {}
         app.state.resource_group_assignments = None
         app.state.fast_interconnection_data = None
+
+
+@pytest.mark.parametrize("zone_set, zone_count", [("z134", 134), ("z90", 90)])
+async def test_reeds_zone_inputs_support_demand_weighted_clustering(
+    app, zone_set, zone_count
+):
+    data_dir = Path(__file__).resolve().parents[1] / "data"
+    requested = []
+
+    async def fetch_asset(url):
+        requested.append(url)
+        path = data_dir / url.removeprefix("./data/")
+        return MagicMock(ok=True, text=AsyncMock(return_value=path.read_text()))
+
+    app._test_mocks["fetch"].side_effect = fetch_asset
+    geojson, hierarchy, transmission, demand, plants, population = (
+        await app.load_reeds_region_inputs(zone_set)
+    )
+    zone_requests = [url for url in requested if "/region_sets/" in url]
+    assert len(zone_requests) == 6
+    assert all(f"/{zone_set}/" in url for url in zone_requests)
+    if zone_set == "z134":
+        assert hierarchy[["cendiv", "nercr-latest"]].notna().all().all()
+        assert {"p19", "p20"} in (
+            set(pair)
+            for pair in transmission[["region_from", "region_to"]].itertuples(
+                index=False, name=None
+            )
+        )
+    assert len(geojson["features"]) == zone_count
+    assert set(plants["region"]) == set(hierarchy["ba"])
+    assert len(plants) == plants["plant_id"].nunique()
+    assert len(population) == zone_count
+    assert (
+        population.groupby("st")["frac_of_state_pop"].sum().sub(1).abs().max() < 1e-10
+    )
+
+    sample = hierarchy["ba"].iloc[0]
+    sample_state = hierarchy["st"].iloc[0].lower()
+    other = hierarchy.loc[hierarchy["st"].str.lower() != sample_state].iloc[0]
+    weights = app.compute_state_demand_fractions(
+        [sample, other["ba"]], hierarchy, population
+    )
+    pop = population.set_index("region")["total_population"]
+    assert weights[sample_state] == pytest.approx(
+        pop[sample] / (pop[sample] + pop[other["ba"]])
+    )
+
+    app.state.zone_set = zone_set
+    app.state.hierarchy_df = hierarchy
+    app.state.transmission_df = transmission
+    app.state.reeds_annual_demand_avg = (
+        demand.groupby("region")["annual_demand_mwh"]
+        .mean()
+        .rename(index=str.lower)
+        .to_dict()
+    )
+    zones = set(hierarchy["ba"])
+    names, aggregations, error, _ = app.run_clustering(
+        zones, "nercr", 35, [], demand_weight_method="demand-sqrt"
+    )
+    assert error is None
+    assigned = [zone for members in aggregations.values() for zone in members]
+    assert len(assigned) == zone_count
+    assert set(assigned) == zones
+    exported = yaml.safe_load(app.generate_yaml(names, aggregations))
+    assert exported["zone_set"] == zone_set
+    assert exported["region_aggregations"] == aggregations
+    settings = yaml.safe_load(app.generate_data_settings())
+    for table in (
+        "plant_region_table",
+        "demand_table",
+        "transmission_constraints_table",
+    ):
+        assert settings[table]["filters"] == [["zone_set", "in", [zone_set]]]
+    if zone_set == "z90":
+        assert settings["transmission_cost_table"] == "network_costs_z90.csv"
+
+
+async def test_failed_zone_switch_preserves_current_regions(app, monkeypatch):
+    old_aggregations = {"New England": ["p127"]}
+    app.state.region_aggregations = old_aggregations
+    app.state.selected_bas = {"p127"}
+    monkeypatch.setattr(
+        app,
+        "load_reeds_region_inputs",
+        AsyncMock(side_effect=ValueError("region inputs are inconsistent")),
+    )
+    select = MagicMock(value="z90", disabled=False)
+
+    await app.switch_zone_set(select, "z90")
+
+    assert app.state.zone_set == select.value == "z134"
+    assert app.state.region_aggregations is old_aggregations
+    assert app.state.selected_bas == {"p127"}
+    assert select.disabled is False
