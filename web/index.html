@@ -246,6 +246,14 @@
             display: block;
         }
 
+        .z90-input-note {
+            display: none;
+        }
+
+        .z90-zone .z90-input-note {
+            display: block;
+        }
+
         /* ── Step 1: Split layout ────────────────────────────── */
         #step1-layout {
             display: grid;
@@ -1778,6 +1786,17 @@
                     <div id="statusBox" class="status info">Click BAs on the map to select them for clustering.</div>
 
                     <div class="section">
+                        <label for="baseZoneSet">Base Zones</label>
+                        <select id="baseZoneSet" aria-describedby="baseZoneHint" disabled>
+                            <option value="z134">ReEDS z134 (134 zones, full workflow)</option>
+                            <option value="z90">ReEDS z90 (90 zones)</option>
+                        </select>
+                        <div id="baseZoneHint" style="font-size: 11px; color: #666; margin-top: 4px;">
+                            Changing base zones clears region selections and results.
+                        </div>
+                    </div>
+
+                    <div class="section">
                         <label>Region Definition Mode</label>
                         <div class="selection-mode">
                             <button class="mode-btn active" id="clusteringModeBtn" title="Automatically cluster BAs">🔄
@@ -1859,7 +1878,7 @@
                             <option value="transgrp">Transmission Group (transgrp)</option>
                             <option value="transreg">Transmission Region (transreg)</option>
                             <option value="nercr-latest" selected>NERC - latest (nercr-latest)</option>
-                            <option value="nercr">NERC - legacy (nercr)</option>
+                            <option value="nercr">NERC</option>
                             <option value="interconnect">Interconnect (interconnect)</option>
                             <option value="st">State (st)</option>
                             <option value="cendiv">Census Division (cendiv)</option>
@@ -2037,7 +2056,7 @@
                     </div>
 
                     <div class="section">
-                        <label>Selected BAs (<span id="selectedCount">0</span> of <span
+                        <label>Selected Base Zones (<span id="selectedCount">0</span> of <span
                                 id="totalCount">134</span>)</label>
                         <div id="selectedList" class="ba-list">
                             <em>None selected</em>
@@ -2046,11 +2065,12 @@
 
                     <div class="section" id="yamlOutputSection">
                         <label>YAML Output</label>
-                        <textarea id="yamlOut" readonly placeholder="Run clustering to generate YAML..."></textarea>
+                        <textarea id="yamlOut" readonly placeholder="Run clustering or finalize manual regions to generate YAML..."></textarea>
                         <button class="btn btn-secondary" id="copyYamlBtn">Copy</button>
+                        <button class="btn btn-secondary" id="downloadYamlBtn">Download YAML</button>
                     </div>
 
-                    <div class="step-footer">
+                    <div class="step-footer" id="nextToModelSetup">
                         <div></div>
                         <button class="btn btn-primary" onclick="goToStep(2)">Next: Model Setup &rarr;</button>
                     </div>
@@ -2781,6 +2801,11 @@
                     <h2>Interconnection</h2>
                 </div>
 
+                <p class="z90-input-note status info">
+                    Built-in network costs and resource group generation are available for z134.
+                    For z90, supply network costs separately and upload matching LCOE files in Renewables.
+                </p>
+
                 <div id="resourceGroupStatus" class="status info" style="display: none;">
                     Configure interconnection settings and generate resource group files.
                 </div>
@@ -3022,6 +3047,15 @@
                     <h2>Export Settings</h2>
                 </div>
 
+                <p class="status info">
+                    Generated settings use the combined zone-set inputs from
+                    <a href="https://github.com/gschivley/PowerGenome-data/pull/41">PowerGenome-data PR #41</a>
+                    or a release that includes them. The z134-only core download predates these inputs.
+                </p>
+                <p class="z90-input-note status info">
+                    Supply z90 network costs and matching renewable resource groups at the paths in data.yml.
+                </p>
+
                 <div class="section">
                     <button class="btn btn-primary" id="generateSettingsBtn" type="button">Generate Settings
                         YAMLs</button>
@@ -3172,7 +3206,6 @@
             const modeHint = document.getElementById('modeHint');
             const autoInstructions = document.getElementById('autoInstructions');
             const manualInstructions = document.getElementById('manualInstructions');
-            const yamlOutputSection = document.getElementById('yamlOutputSection');
 
             if (isManual) {
                 clusteringBtn.classList.remove('active');
@@ -3180,14 +3213,12 @@
                 modeHint.textContent = 'Manually define regions by assigning selected BAs';
                 if (autoInstructions) autoInstructions.style.display = 'none';
                 if (manualInstructions) manualInstructions.style.display = 'block';
-                if (yamlOutputSection) yamlOutputSection.style.display = 'none';
             } else {
                 clusteringBtn.classList.add('active');
                 manualBtn.classList.remove('active');
                 modeHint.textContent = 'Automatic clustering uses transmission capacity to group BAs';
                 if (autoInstructions) autoInstructions.style.display = 'block';
                 if (manualInstructions) manualInstructions.style.display = 'none';
-                if (yamlOutputSection) yamlOutputSection.style.display = 'block';
             }
 
             // Show/hide relevant sections

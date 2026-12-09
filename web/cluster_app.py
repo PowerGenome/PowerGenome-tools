@@ -150,11 +150,15 @@ _DEFAULT_NEW_RESOURCES = [
 ]
 
 
+REEDS_ZONE_COUNTS = {"z134": 134, "z90": 90}
+
+
 class AppState:
     def __init__(self):
         self.map = None
         self.geojson_layer = None
         self.geojson_data = None
+        self.zone_set = "z134"
         self.hierarchy_df = None
         self.transmission_df = None
         self.plants_df = None  # generator-level data
@@ -1139,7 +1143,7 @@ def style_feature(feature):
     return to_js(STYLE_UNSELECTED)
 
 
-async def init_map():
+def init_map():
     """Initialize the Leaflet map."""
     update_loading_text("Initializing map...")
 
@@ -1166,12 +1170,15 @@ async def init_map():
     state.map.createPane("transmissionPane")
     state.map.getPane("transmissionPane").style.zIndex = 450
 
-    # Load GeoJSON
-    update_loading_text("Loading BA boundaries...")
 
-    response = await fetch("./data/US_PCA.geojson")
-    geojson_text = await response.text()
-    state.geojson_data = json.loads(geojson_text)
+def set_region_map(geojson):
+    """Replace the selectable Leaflet layer and rebuild its zone lookups."""
+    if state.geojson_layer is not None:
+        state.map.removeLayer(state.geojson_layer)
+    state.geojson_data = geojson
+    state.ba_layers.clear()
+    state.all_bas.clear()
+    state.ba_centroids.clear()
 
     # Add GeoJSON layer
     state.geojson_layer = L.geoJSON(
@@ -1199,82 +1206,9 @@ async def init_map():
 
 
 async def load_data():
-    """Load hierarchy, transmission, and plant CSVs."""
-    update_loading_text("Loading hierarchy data...")
-
-    response = await fetch("./data/hierarchy.csv")
-    if not response.ok:
-        raise Exception(
-            f"Failed to load hierarchy.csv: {response.status} {response.statusText}"
-        )
-    hierarchy_text = await response.text()
-
-    # Debug: check what we got
-    if hierarchy_text.startswith("<!"):
-        raise Exception(
-            f"Got HTML instead of CSV. First 100 chars: {hierarchy_text[:100]}"
-        )
-
-    state.hierarchy_df = pd.read_csv(StringIO(hierarchy_text))
-
-    update_loading_text("Loading transmission data...")
-
-    response = await fetch("./data/transmission_capacity_reeds.csv")
-    if not response.ok:
-        raise Exception(
-            f"Failed to load transmission CSV: {response.status} {response.statusText}"
-        )
-    transmission_text = await response.text()
-    state.transmission_df = pd.read_csv(StringIO(transmission_text))
-
-    # Load dummy transmission capacity (used for clustering connectivity only;
-    # not included in network cost calculations or exports).
-    try:
-        response = await fetch("./data/dummy_transmission_capacity.csv")
-        if response.ok:
-            dummy_text = await response.text()
-            dummy_df = pd.read_csv(StringIO(dummy_text))
-            state.transmission_df = pd.concat(
-                [state.transmission_df, dummy_df], ignore_index=True
-            )
-    except Exception:
-        pass  # Dummy file is optional
-
+    """Load shared plant and trading-rule inputs."""
     update_loading_text("Loading plant data...")
-
-    response = await fetch("./data/reeds_generators_transformed.csv")
-    if not response.ok:
-        raise Exception(
-            f"Failed to load plant data CSV: {response.status} {response.statusText}"
-        )
-    plant_text = await response.text()
-    state.plants_df = pd.read_csv(StringIO(plant_text))
-
-    response = await fetch("./data/plant_region_map.csv")
-    if not response.ok:
-        raise Exception(
-            f"Failed to load plant-region map CSV: {response.status} {response.statusText}"
-        )
-    plant_map_text = await response.text()
-    state.plant_region_map = pd.read_csv(StringIO(plant_map_text))
-
-    update_loading_text("Loading annual demand data...")
-    try:
-        response = await fetch("./data/reeds_annual_demand_2050.csv")
-        if response.ok:
-            demand_text = await response.text()
-            demand_df = pd.read_csv(StringIO(demand_text))
-            if {"region", "weather_year", "annual_demand_mwh"} <= set(
-                demand_df.columns
-            ):
-                demand_df["region"] = demand_df["region"].astype(str).str.lower()
-                state.reeds_annual_demand_df = demand_df
-                state.reeds_annual_demand_avg = (
-                    demand_df.groupby("region")["annual_demand_mwh"].mean().to_dict()
-                )
-    except Exception:
-        state.reeds_annual_demand_df = None
-        state.reeds_annual_demand_avg = {}
+    state.plants_df = await _fetch_csv_df("./data/reeds_generators_transformed.csv")
 
     # Load rectable for ESR-compatible clustering (optional but needed if checkbox is checked)
     update_loading_text("Loading trading rules...")
@@ -1285,6 +1219,162 @@ async def load_data():
             state.rectable_df = pd.read_csv(StringIO(rectable_text), index_col=0)
     except Exception:
         pass  # Will be loaded later in ESR step if needed
+
+
+async def load_reeds_region_inputs(zone_set):
+    """Fetch one complete set of map, hierarchy, transmission, and demand inputs."""
+    base = f"./data/region_sets/{zone_set}"
+
+    async def load_geometry():
+        response = await fetch(f"{base}/zones.geojson")
+        if not response.ok:
+            raise ValueError(
+                f"Failed to load {zone_set} boundaries ({response.status})"
+            )
+        return json.loads(await response.text())
+
+    geojson, hierarchy, transmission, demand, plants, population = await asyncio.gather(
+        load_geometry(),
+        _fetch_csv_df(f"{base}/hierarchy.csv"),
+        _fetch_csv_df(f"{base}/transmission_capacity_reeds.csv"),
+        _fetch_csv_df(f"{base}/reeds_annual_demand_2050.csv"),
+        _fetch_csv_df(f"{base}/plant_region_map.csv"),
+        _fetch_csv_df(f"{base}/state-pop-fraction.csv"),
+    )
+    regions = set(hierarchy["ba"])
+    features = geojson["features"]
+    endpoints = set(transmission["region_from"]) | set(transmission["region_to"])
+    if (
+        len(hierarchy) != REEDS_ZONE_COUNTS[zone_set]
+        or len(features) != len(hierarchy)
+        or len(regions) != len(hierarchy)
+        or {feature["properties"]["rb"] for feature in features} != regions
+        or set(demand["region"]) != regions
+        or set(population["region"]) != regions
+        or not set(plants["region"]) <= regions
+        or not endpoints <= regions
+    ):
+        raise ValueError(f"{zone_set} zone IDs do not agree across the region inputs")
+    if zone_set == "z134":
+        # Keep the additional clustering categories and connectivity links for z134.
+        categories = await _fetch_csv_df(
+            "./data/hierarchy.csv", usecols=["ba", "cendiv", "nercr-latest"]
+        )
+        hierarchy = hierarchy.merge(categories, on="ba", how="left", validate="1:1")
+        links = await _fetch_csv_df("./data/dummy_transmission_capacity.csv")
+        existing_pairs = {
+            frozenset(pair)
+            for pair in transmission[["region_from", "region_to"]].itertuples(
+                index=False, name=None
+            )
+        }
+        supplemental = [
+            left in regions
+            and right in regions
+            and frozenset((left, right)) not in existing_pairs
+            for left, right in links[["region_from", "region_to"]].itertuples(
+                index=False, name=None
+            )
+        ]
+        transmission = pd.concat(
+            [transmission, links.loc[supplemental]], ignore_index=True
+        )
+    if (
+        plants.empty
+        or plants["plant_id"].isna().any()
+        or plants["plant_id"].duplicated().any()
+        or len(population) != len(regions)
+        or population["total_population"].isna().any()
+        or population["total_population"].le(0).any()
+    ):
+        raise ValueError(
+            f"{zone_set} has invalid plant assignments or population weights"
+        )
+    return geojson, hierarchy, transmission, demand, plants, population
+
+
+def apply_region_inputs(inputs):
+    (
+        geojson,
+        state.hierarchy_df,
+        state.transmission_df,
+        demand,
+        state.plant_region_map,
+        state.pop_fraction_df,
+    ) = inputs
+    state.reeds_annual_demand_df = demand
+    state.reeds_annual_demand_avg = (
+        demand.groupby("region")["annual_demand_mwh"]
+        .mean()
+        .rename(index=str.lower)
+        .to_dict()
+    )
+    set_region_map(geojson)
+
+
+async def switch_zone_set(select, zone_set):
+    """Activate matching inputs together and invalidate the previous aggregation."""
+    if zone_set == state.zone_set or select.disabled:
+        return
+
+    select.disabled = True
+    set_status(f"Loading {zone_set} base zones…", "info")
+    try:
+        inputs = await load_reeds_region_inputs(zone_set)
+
+        state.zone_set = zone_set
+        state.selected_bas.clear()
+        state.manual_regions.clear()
+        state.selected_manual_region = None
+        state.cluster_colors.clear()
+        state.ba_to_region.clear()
+        state.is_clustered = False
+        state.region_aggregations = None
+        state.current_grouping = None
+        state.box_start = None
+        selection_box = document.getElementById("selectionBox")
+        if selection_box:
+            selection_box.remove()
+        for field_id in ("yamlOut", "yamlRegionInput"):
+            document.getElementById(field_id).value = ""
+
+        # Apply the same geography to display, grouping controls, and line overlays.
+        apply_region_inputs(inputs)
+        grouping = document.getElementById("groupingColumn")
+        for index in range(grouping.options.length):
+            option = grouping.options.item(index)
+            option.disabled = option.value not in state.hierarchy_df.columns
+        grouping.value = "nercr-latest" if zone_set == "z134" else "nercr"
+        zone_count = len(state.all_bas)
+        for field_id in ("targetRegions", "minRegions", "maxRegions"):
+            field = document.getElementById(field_id)
+            field.max = str(zone_count)
+            if field.valueAsNumber > zone_count:
+                field.value = str(zone_count)
+        update_no_cluster_options()
+        update_selected_display()
+        update_transmission_lines()
+        reset_region_dependent_state()
+        update_default_cluster_budget()
+
+        state.settings_yamls = {}
+        populate_settings_file_select()
+        update_settings_preview()
+        document.body.classList.toggle("z90-zone", zone_set == "z90")
+        document.getElementById("generateResourceGroupsBtn").disabled = (
+            zone_set == "z90"
+        )
+        set_status(f"Ready. Select from {zone_count} base zones.", "info")
+    except Exception as exc:
+        set_status(f"Could not load {zone_set} base zones: {exc}", "error")
+    finally:
+        select.value = state.zone_set
+        select.disabled = False
+
+
+def on_zone_set_change(event):
+    select = event.target
+    asyncio.create_task(switch_zone_set(select, select.value))
 
 
 def update_group_colors():
@@ -1660,6 +1750,7 @@ def generate_yaml(model_regions, region_aggregations):
         "model_regions": model_regions,
         "region_aggregations": region_aggregations,
     }
+    output["zone_set"] = state.zone_set
     return yaml.dump(output, default_flow_style=False, sort_keys=False)
 
 
@@ -2594,6 +2685,7 @@ def on_clear_selection(event):
                 )
             )
     state.selected_bas.clear()
+    document.getElementById("yamlOut").value = ""
     update_selected_display()
 
     # Update tooltips to remove region names
@@ -2614,6 +2706,9 @@ def on_clear_selection(event):
 def on_region_mode_change(is_manual):
     """Handle switch between clustering and manual modes."""
     state.is_manual_mode = is_manual
+    yaml_out = document.getElementById("yamlOut")
+    if yaml_out:
+        yaml_out.value = ""
     if is_manual:
         # Clear any existing clustering results
         state.cluster_colors = {}
@@ -2629,10 +2724,6 @@ def on_region_mode_change(is_manual):
         # Clear manual regions when switching back
         state.manual_regions = {}
         state.selected_manual_region = None
-        # Clear YAML output
-        yaml_out = document.getElementById("yamlOut")
-        if yaml_out:
-            yaml_out.value = ""
 
 
 def on_add_manual_region(event):
@@ -2650,6 +2741,8 @@ def on_add_manual_region(event):
     if region_name in state.manual_regions:
         set_status(f"Region '{region_name}' already exists", "error")
         return
+
+    document.getElementById("yamlOut").value = ""
 
     # Add empty region
     state.manual_regions[region_name] = []
@@ -2685,6 +2778,8 @@ def on_assign_bas(event):
     if not new_bas:
         set_status("All selected BAs are already assigned to regions", "error")
         return
+
+    document.getElementById("yamlOut").value = ""
 
     # Assign BAs to selected region
     state.manual_regions[state.selected_manual_region].extend(new_bas)
@@ -2949,6 +3044,7 @@ def select_manual_region(region_name):
 def remove_manual_region(region_name):
     """Remove a manual region."""
     if region_name in state.manual_regions:
+        document.getElementById("yamlOut").value = ""
         del state.manual_regions[region_name]
         if state.selected_manual_region == region_name:
             state.selected_manual_region = None
@@ -2982,6 +3078,13 @@ def on_parse_yaml_regions(event):
 
         # Format 1: Full definition with model_regions and region_aggregations
         if "region_aggregations" in parsed:
+            zone_set = parsed.get("zone_set")
+            if zone_set is not None and zone_set != state.zone_set:
+                set_status(
+                    f"This YAML uses {zone_set}. Select that base zone set before loading it.",
+                    "error",
+                )
+                return
             region_aggregations = parsed["region_aggregations"]
             # Note: model_regions is extracted for format validation but not used in manual mode
             # since manual regions are always derived from region_aggregations keys
@@ -3042,7 +3145,8 @@ def on_parse_yaml_regions(event):
             )
             return
 
-        # Clear existing manual regions
+        # Clear existing manual regions and their exported YAML.
+        document.getElementById("yamlOut").value = ""
         state.manual_regions = {}
         state.selected_manual_region = None
 
@@ -3245,7 +3349,7 @@ def on_download_yaml(event):
 
     a = document.createElement("a")
     a.href = url
-    a.download = "region_aggregations.yml"
+    a.download = f"region_aggregations_{state.zone_set}.yml"
     a.click()
 
     window.URL.revokeObjectURL(url)
@@ -4300,16 +4404,6 @@ async def load_esr_data():
         if response.ok:
             rectable_text = await response.text()
             state.rectable_df = pd.read_csv(StringIO(rectable_text), index_col=0)
-
-        # Load population fractions
-        response = await fetch("./data/state_policies/state-pop-fraction.csv")
-        if response.ok:
-            pop_text = await response.text()
-            state.pop_fraction_df = pd.read_csv(StringIO(pop_text))
-            state.pop_fraction_df["st"] = state.pop_fraction_df["st"].str.lower()
-            state.pop_fraction_df["region"] = (
-                state.pop_fraction_df["region"].astype(str).str.lower()
-            )
 
         # Load allowed techs
         response = await fetch("./data/state_policies/allowed_techs.csv")
@@ -6260,8 +6354,13 @@ def _get_region_aggregations_or_raise():
 
 
 def compute_regional_hydro_factor(region_aggregations):
-    """Default hydro_factor=2 globally; set regional_hydro_factor=4 for any model region that contains BA p1-p7."""
-    target_bas = {f"p{i}" for i in range(1, 8)}
+    """Apply a higher hydro factor in regions that include the Pacific Northwest footprint."""
+    # These z90 zones contain the counties in the original z134 p1–p7 footprint.
+    target_bas = (
+        {"wa_w", "wa_e", "or_w", "or_e"}
+        if state.zone_set == "z90"
+        else {f"p{i}" for i in range(1, 8)}
+    )
     out = {}
     for region_name, bas in region_aggregations.items():
         bas_set = {str(b).strip().lower() for b in (bas or [])}
@@ -9107,6 +9206,7 @@ def generate_model_definition_settings():
     out = {
         "model_regions": model_regions,
         "region_aggregations": region_aggs,
+        "zone_set": state.zone_set,
         "target_usd_year": target_usd_year,
         "model_periods": model_periods,
         "utc_offset": utc_offset,
@@ -9117,6 +9217,14 @@ def generate_model_definition_settings():
 
 def generate_data_settings():
     """Generate the data file path and table-name template for PowerGenome."""
+    z90 = state.zone_set == "z90"
+
+    def zone_table(filename):
+        return {
+            "table_name": filename,
+            "filters": [["zone_set", "in", [state.zone_set]]],
+        }
+
     out = {
         "input_folder": "extra_inputs",
         "demand_segments_fn": "demand_segments_voll.csv",
@@ -9124,7 +9232,11 @@ def generate_data_settings():
         "RESOURCE_GROUPS": [
             # Region-specific folder for new-build wind/solar resource groups,
             # included in the export ZIP next to settings/.
-            _get_resource_group_name(),
+            (
+                "path/to/z90/new/resource/groups"
+                if z90 and not state.resource_group_files
+                else _get_resource_group_name()
+            ),
             # Sample path to the existing resource groups (Zenodo deposit) —
             # replace with your local folder.
             EXISTING_RESOURCE_GROUPS_SAMPLE_PATH,
@@ -9132,22 +9244,22 @@ def generate_data_settings():
         "RESOURCE_GROUP_PROFILES": "path/to/resource/profiles/folder",
         "data_location": ["path/to/your/primary/data/folder"],
         "generation_table": "reeds_generators_transformed.csv",
-        "plant_region_table": "plant_region_map.csv",
+        "plant_region_table": zone_table("plant_region_map.csv"),
         "resource_heat_rate_table": "technology_heat_rates_nrelatb.csv",
         "resource_cost_table": "technology_costs_atb.parquet",
         "operational_constraints_table": "operational_constraints_reeds.csv",
-        "transmission_constraints_table": "transmission_capacity_reeds.csv",
-        "fuel_price_table": "fuel_prices.parquet",
+        "transmission_constraints_table": zone_table("transmission_capacity_reeds.csv"),
+        "fuel_price_table": zone_table("fuel_prices.parquet"),
         "dollar_year_table": "dollar_year_adjustment.csv",
         "transmission_cost_table": (
             _build_network_costs_filename()
             if state.network_costs_df is not None
-            else "network_costs.csv"
+            else ("network_costs_z90.csv" if z90 else "network_costs.csv")
         ),
-        "demand_table": "reeds_load_transformed.parquet",
-        "regional_cost_factor_table": "regional_cost_multipliers.csv",
-        "distributed_capacity_table": "distributed_capacity.parquet",
-        "distributed_profile_table": "distributed_profiles.parquet",
+        "demand_table": zone_table("reeds_load_transformed.parquet"),
+        "regional_cost_factor_table": zone_table("regional_cost_multipliers.csv"),
+        "distributed_capacity_table": zone_table("distributed_capacity.parquet"),
+        "distributed_profile_table": zone_table("distributed_profiles.parquet"),
     }
     return yaml.dump(out, default_flow_style=False, sort_keys=False) + (
         "\n"
@@ -9327,21 +9439,25 @@ async def _run_network_cost_calculation():
     Stores the result in ``state.network_costs_df``.  On failure logs a warning
     via ``set_status`` but does not override a previous clustering success message.
     """
-    if not state.region_aggregations:
+    aggregations = state.region_aggregations
+    if state.zone_set != "z134" or not aggregations:
         return
     try:
         await _ensure_network_data_cache()
+        if state.region_aggregations is not aggregations:
+            return
         nodes_df, edges_df, topo_df = state.network_data_cache
         settings = {
-            "model_regions": list(state.region_aggregations.keys()),
-            "region_aggregations": state.region_aggregations,
+            "model_regions": list(aggregations),
+            "region_aggregations": aggregations,
         }
         state.network_costs_df = calculate_network_from_frames(
             nodes_df, edges_df, topo_df, settings=settings
         )
     except Exception as exc:
-        state.network_costs_df = None
-        set_status(f"Warning: network cost calculation failed: {exc}", "warning")
+        if state.region_aggregations is aggregations:
+            state.network_costs_df = None
+            set_status(f"Warning: network cost calculation failed: {exc}", "warning")
 
 
 def _build_name_stem() -> str:
@@ -9581,12 +9697,22 @@ def _update_resource_group_list():
 
 
 async def _generate_resource_groups():
+    if state.zone_set == "z90":
+        set_resource_group_status(
+            "Built-in resource group generation is available for z134. "
+            "Upload z90 LCOE files in Renewables.",
+            "info",
+        )
+        return
+    aggregations = state.region_aggregations
     try:
-        if not state.region_aggregations:
+        if not aggregations:
             set_resource_group_status("Run region clustering first (Step 1).", "error")
             return
 
         await load_fast_interconnection_data()
+        if state.region_aggregations is not aggregations:
+            return
 
         penalty_el = document.getElementById("resourceGroupPenalty")
         try:
@@ -9597,7 +9723,7 @@ async def _generate_resource_groups():
         set_resource_group_status("Running fast interconnection assignment...", "info")
 
         def progress_callback(current, total, tech=None):
-            if total > 0:
+            if total > 0 and state.region_aggregations is aggregations:
                 percent = int(current / total * 100)
                 tech_label = f" ({tech})" if tech else ""
                 set_resource_group_status(
@@ -9605,8 +9731,8 @@ async def _generate_resource_groups():
                 )
 
         settings = {
-            "region_aggregations": state.region_aggregations,
-            "model_regions": sorted(state.region_aggregations.keys()),
+            "region_aggregations": aggregations,
+            "model_regions": sorted(aggregations),
             "region_name": _get_resource_group_name(),
             "resource_group_profile_paths": DEFAULT_PROFILE_PATHS,
         }
@@ -9624,6 +9750,9 @@ async def _generate_resource_groups():
             show_progress=True,
             progress_callback=progress_callback,
         )
+
+        if state.region_aggregations is not aggregations:
+            return
 
         if "metro_model_region" in assignments.columns:
             assignments = assignments.rename(
@@ -9711,6 +9840,8 @@ async def _generate_resource_groups():
         else:
             set_resource_group_status("No resource group files generated.", "error")
     except Exception as exc:
+        if state.region_aggregations is not aggregations:
+            return
         state.resource_group_files = {}
         state.resource_group_assignments = None
         _update_resource_group_list()
@@ -9892,6 +10023,7 @@ def build_workflow_state_manifest():
     ]
 
     state_payload = {
+        "zone_set": state.zone_set,
         "selected_bas": sorted(state.selected_bas),
         "current_grouping": state.current_grouping,
         "is_clustered": state.is_clustered,
@@ -10428,21 +10560,30 @@ def _restore_workflow_state(manifest, settings_yamls=None, resource_group_files=
         asyncio.create_task(_rebuild_imported_renewables(resource_group_files))
 
 
-def _import_workflow_bytes(data, filename):
+async def _import_workflow_bytes(data, filename):
     lower = filename.lower()
     if lower.endswith(".zip"):
         manifest, settings_yamls, resource_group_files = _read_workflow_zip(data)
-        _restore_workflow_state(manifest, settings_yamls, resource_group_files)
-        return
-    if lower not in {"workflow_state.yml", "workflow_state.yaml"}:
-        raise ValueError("Choose a workflow_state.yml file or a complete settings ZIP.")
-    manifest = _parse_workflow_manifest(data)
-    required = manifest["required_supplemental_files"]
-    if required:
-        raise ValueError(
-            "This workflow state requires supplemental files. Upload the complete settings ZIP."
-        )
-    _restore_workflow_state(manifest)
+    else:
+        if lower not in {"workflow_state.yml", "workflow_state.yaml"}:
+            raise ValueError(
+                "Choose a workflow_state.yml file or a complete settings ZIP."
+            )
+        manifest = _parse_workflow_manifest(data)
+        if manifest["required_supplemental_files"]:
+            raise ValueError(
+                "This workflow state requires supplemental files. Upload the complete settings ZIP."
+            )
+        settings_yamls = resource_group_files = None
+
+    zone_set = manifest["state"].get("zone_set", "z134")
+    if not isinstance(zone_set, str) or zone_set not in REEDS_ZONE_COUNTS:
+        raise ValueError(f"Unsupported workflow base zone set: {zone_set!r}.")
+    if zone_set != state.zone_set:
+        await switch_zone_set(document.getElementById("baseZoneSet"), zone_set)
+        if zone_set != state.zone_set:
+            raise ValueError(f"Could not load the {zone_set} inputs for this workflow.")
+    _restore_workflow_state(manifest, settings_yamls, resource_group_files)
 
 
 async def _read_uploaded_workflow_file(event):
@@ -10462,7 +10603,7 @@ async def _read_uploaded_workflow_file(event):
     try:
         array_buffer = await file_obj.arrayBuffer()
         data = bytes(Uint8Array.new(array_buffer).to_py())
-        _import_workflow_bytes(data, filename)
+        await _import_workflow_bytes(data, filename)
     except (
         ValueError,
         UnicodeDecodeError,
@@ -10506,7 +10647,23 @@ def on_download_all_settings(event):
         )
 
         # Bundle the input-data download instructions so they travel with settings.
-        zipf.writestr(DATA_SOURCES_FILENAME, render_data_sources_md())
+        data_sources = render_data_sources_md() + (
+            "\n## ReEDS zone inputs\n\n"
+            "Use the combined PowerGenome-data inputs from "
+            "[PR #41](https://github.com/gschivley/PowerGenome-data/pull/41) or a release "
+            "that includes them. See data.yml for the zone_set filters on plant assignments, "
+            "hourly demand, transmission constraints, fuel prices, distributed PV, and "
+            "regional cost multipliers. The z134-only Zenodo core files listed above "
+            "predate those filters.\n"
+        )
+        if state.zone_set == "z90":
+            data_sources += (
+                "\n## Inputs for ReEDS z90\n\n"
+                "Supply z90 network costs and matching renewable resource groups and profiles "
+                "at the paths in data.yml. The combined existing hydro groups cover both zone sets. "
+                "Existing wind and solar groups in the upstream bundle cover z134.\n"
+            )
+        zipf.writestr(DATA_SOURCES_FILENAME, data_sources)
 
         # Write settings files in deterministic order, rejecting unsafe names.
         # All YAML files go to settings/.
@@ -10923,8 +11080,15 @@ async def main():
         # Load fuel scenarios for Settings tab (optional)
         await load_fuel_prices()
 
-        # Initialize map
-        await init_map()
+        # Initialize the map with the default z134 inputs.
+        update_loading_text("Loading ReEDS z134 base zones...")
+        inputs = await load_reeds_region_inputs(state.zone_set)
+        init_map()
+        apply_region_inputs(inputs)
+        zone_select = document.getElementById("baseZoneSet")
+        zone_select.value = state.zone_set
+        zone_select.addEventListener("change", create_proxy(on_zone_set_change))
+        zone_select.disabled = False
 
         # Set up UI - this also sets up group colors after map is ready
         update_no_cluster_options()
@@ -10969,6 +11133,9 @@ async def main():
 
         document.getElementById("copyYamlBtn").addEventListener(
             "click", create_proxy(on_copy_yaml)
+        )
+        document.getElementById("downloadYamlBtn").addEventListener(
+            "click", create_proxy(on_download_yaml)
         )
         document.getElementById("runPlantBtn").addEventListener(
             "click", create_proxy(on_run_plant_clustering)
