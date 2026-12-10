@@ -67,6 +67,7 @@ from esr_utils import (
     get_qualified_technologies,
     get_state_policy_value,
     get_states_in_region,
+    migrate_legacy_tech_keys,
     split_bas_by_trading_zones,
 )
 from fast_interconnection.fast_assign import fast_assign_cpas
@@ -10332,8 +10333,12 @@ def _restore_workflow_state(manifest, settings_yamls=None, resource_group_files=
         if isinstance(policy_states, dict)
         else policy_states
     )
-    state.esr_rps_techs = set(state_payload.get("esr_rps_techs") or [])
-    state.esr_ces_techs = set(state_payload.get("esr_ces_techs") or [])
+    state.esr_rps_techs = migrate_legacy_tech_keys(
+        state_payload.get("esr_rps_techs"), state.new_resources
+    )
+    state.esr_ces_techs = migrate_legacy_tech_keys(
+        state_payload.get("esr_ces_techs"), state.new_resources
+    )
     state.renewables_clusters = None
     state.renewables_clusters_info = None
     state.renewables_region_capacity_mw = {}
