@@ -86,9 +86,22 @@ def _parse_github_spec(spec: str) -> tuple[str, str, str, str]:
     return owner, repo, path, ref
 
 
-def _github_media_url(owner: str, repo: str, ref: str, path: str) -> str:
-    # media.githubusercontent.com serves Git LFS objects correctly.
-    return f"https://media.githubusercontent.com/media/{owner}/{repo}/{ref}/{path}"
+_RAW_PREFIX = "https://raw.githubusercontent.com/"
+_MEDIA_PREFIX = "https://media.githubusercontent.com/media/"
+
+
+def _github_raw_url(owner: str, repo: str, ref: str, path: str) -> str:
+    # raw.githubusercontent.com serves regular git files. If the file is stored
+    # in Git LFS it returns a pointer instead, and download_to_temp() retries
+    # via media.githubusercontent.com (which 404s for non-LFS files).
+    return f"{_RAW_PREFIX}{owner}/{repo}/{ref}/{path}"
+
+
+def _lfs_media_url(url: str) -> str | None:
+    """Map a raw.githubusercontent.com URL to its LFS media CDN equivalent."""
+    if url.startswith(_RAW_PREFIX):
+        return _MEDIA_PREFIX + url[len(_RAW_PREFIX) :]
+    return None
 
 
 def _read_first_text_line(path: Path) -> str:
@@ -104,7 +117,39 @@ def _read_first_text_line(path: Path) -> str:
 
 
 def download_to_temp(url: str) -> Path:
-    """Download URL to a temporary file and return the path."""
+    """Download URL to a temporary file and return the path.
+
+    If a raw.githubusercontent.com URL returns a Git LFS pointer, the download
+    is retried via media.githubusercontent.com, which serves LFS content.
+    """
+    tmp_path = _fetch_to_temp(url)
+    if not _is_lfs_pointer_file(tmp_path):
+        return tmp_path
+
+    tmp_path.unlink(missing_ok=True)
+    media_url = _lfs_media_url(str(url).strip())
+    if media_url is None:
+        raise RuntimeError(
+            f"Downloaded a Git LFS pointer file (not the file bytes) from {url}. "
+            "Use a media.githubusercontent.com URL, or pass --github so the script "
+            "resolves LFS files automatically."
+        )
+    print(f"  -> LFS pointer detected; retrying via media CDN: {media_url}")
+    tmp_path = _fetch_to_temp(media_url)
+    if _is_lfs_pointer_file(tmp_path):
+        tmp_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Still received a Git LFS pointer from {media_url}")
+    return tmp_path
+
+
+def _is_lfs_pointer_file(path: Path) -> bool:
+    return _read_first_text_line(path).startswith(
+        "version https://git-lfs.github.com/spec/v1"
+    )
+
+
+def _fetch_to_temp(url: str) -> Path:
+    """Fetch URL into a temporary file and return the path."""
     url = str(url).strip()
     if not url:
         raise ValueError("Empty URL")
@@ -140,18 +185,6 @@ def download_to_temp(url: str) -> Path:
             tmp.close()
         except Exception:
             pass
-
-    # Detect Git LFS pointer downloads (common if using raw.githubusercontent.com)
-    first_line = _read_first_text_line(tmp_path)
-    if first_line.startswith("version https://git-lfs.github.com/spec/v1"):
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-        raise RuntimeError(
-            "Downloaded a Git LFS pointer file (not the parquet bytes). "
-            "Use a media.githubusercontent.com URL, or pass --github so the script uses the media URL automatically."
-        )
 
     return tmp_path
 
@@ -315,7 +348,7 @@ def main() -> int:
         "--github",
         type=str,
         help=(
-            "GitHub source spec 'OWNER/REPO:PATH@REF' (downloads via media.githubusercontent.com, works with Git LFS). "
+            "GitHub source spec 'OWNER/REPO:PATH@REF' (downloads via raw.githubusercontent.com, falling back to the LFS media CDN for LFS files). "
             f"Default: {DEFAULT_GITHUB_SPEC}"
         ),
     )
@@ -335,7 +368,7 @@ def main() -> int:
         else:
             github_spec = args.github or DEFAULT_GITHUB_SPEC
             owner, repo, path, ref = _parse_github_spec(github_spec)
-            url = _github_media_url(owner, repo, ref, path)
+            url = _github_raw_url(owner, repo, ref, path)
             print(f"Downloading parquet from: {url}")
             parquet_path = download_to_temp(url)
             temp_downloads.append(parquet_path)
@@ -344,7 +377,7 @@ def main() -> int:
         if args.heat_rates_github or (not args.parquet and heat_rates_path is None):
             heat_spec = args.heat_rates_github or DEFAULT_HEAT_RATES_GITHUB_SPEC
             owner, repo, path, ref = _parse_github_spec(heat_spec)
-            url = f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}"
+            url = _github_raw_url(owner, repo, ref, path)
             print(f"Downloading heat rates from: {url}")
             heat_rates_path = download_to_temp(url)
             temp_downloads.append(heat_rates_path)
