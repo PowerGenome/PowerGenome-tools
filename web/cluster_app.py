@@ -175,6 +175,7 @@ class AppState:
         self.ba_centroids = {}  # ba_id -> (lat, lng) for box selection
         self.box_select_mode = True  # Default to box select mode
         self.box_start = None
+        self.suppress_box_click = False  # skip the click that ends a box drag
         self.group_colors = {}  # group_value -> outline color
         self.group_fill_colors = {}  # group_value -> light fill color
         self.ba_to_group = {}  # ba_id -> group_value
@@ -1060,6 +1061,9 @@ def toggle_ba_selection(ba_id, layer):
 
 def on_feature_click(e):
     """Handle click on a BA feature."""
+    if state.suppress_box_click:
+        state.suppress_box_click = False
+        return
     layer = e.target
     props = layer.feature.properties
     ba_id = props.rb
@@ -1335,10 +1339,7 @@ async def switch_zone_set(select, zone_set):
         state.is_clustered = False
         state.region_aggregations = None
         state.current_grouping = None
-        state.box_start = None
-        selection_box = document.getElementById("selectionBox")
-        if selection_box:
-            selection_box.remove()
+        cancel_box_selection()
         for field_id in ("yamlOut", "yamlRegionInput"):
             document.getElementById(field_id).value = ""
 
@@ -3196,6 +3197,7 @@ window.on_region_mode_change = create_proxy(on_region_mode_change)
 
 def set_selection_mode(mode):
     """Set selection mode: 'click' or 'box'."""
+    cancel_box_selection()
     state.box_select_mode = mode == "box"
 
     # Update button styles
@@ -3235,97 +3237,135 @@ def on_box_mode(event):
     set_selection_mode("box")
 
 
+# Mouse movement (px) below which a box drag counts as a plain click.
+BOX_CLICK_TOLERANCE_PX = 4
+
+
+def _remove_selection_boxes():
+    """Remove every selection-box element, including any left by an earlier drag."""
+    for box in list(document.querySelectorAll(".selection-box")):
+        box.remove()
+
+
+def _set_box_drag_listeners(active):
+    """Track an in-progress box drag anywhere on the page, not just over the map.
+
+    Without page-level listeners a release outside the map is never seen, which
+    leaves the box stuck to the cursor and the selection unfinished.
+    """
+    method = "addEventListener" if active else "removeEventListener"
+    getattr(document, method)("mousemove", _BOX_DRAG_PROXIES["mousemove"])
+    getattr(document, method)("mouseup", _BOX_DRAG_PROXIES["mouseup"])
+
+
+def cancel_box_selection():
+    """Drop any in-progress box drag and its on-screen box."""
+    state.box_start = None
+    _set_box_drag_listeners(False)
+    _remove_selection_boxes()
+
+
 def on_map_mousedown(e):
-    """Handle mousedown for box selection."""
+    """Start a box selection on a primary-button press over the map."""
     if not state.box_select_mode:
         return
+    original = getattr(e, "originalEvent", None)
+    if original is not None and getattr(original, "button", 0) != 0:
+        return
 
+    cancel_box_selection()
+    state.suppress_box_click = False
     state.box_start = e.latlng
 
-    # Create visual selection box
     box = document.createElement("div")
     box.id = "selectionBox"
     box.className = "selection-box"
-
-    # Position at mouse
     container_point = state.map.latLngToContainerPoint(e.latlng)
     box.style.left = f"{container_point.x}px"
     box.style.top = f"{container_point.y}px"
     box.style.width = "0px"
     box.style.height = "0px"
+    document.getElementById("map").appendChild(box)
+    _set_box_drag_listeners(True)
 
-    map_container = document.getElementById("map")
-    map_container.appendChild(box)
 
-
-def on_map_mousemove(e):
-    """Handle mousemove for box selection."""
-    if not state.box_select_mode or not state.box_start:
-        return
-
+def _update_selection_box(current_point):
     box = document.getElementById("selectionBox")
     if not box:
         return
-
-    # Get start and current container points
     start_point = state.map.latLngToContainerPoint(state.box_start)
-    current_point = state.map.latLngToContainerPoint(e.latlng)
-
-    # Calculate box dimensions
-    min_x = min(start_point.x, current_point.x)
-    min_y = min(start_point.y, current_point.y)
-    width = abs(current_point.x - start_point.x)
-    height = abs(current_point.y - start_point.y)
-
-    # Update box position and size
-    box.style.left = f"{min_x}px"
-    box.style.top = f"{min_y}px"
-    box.style.width = f"{width}px"
-    box.style.height = f"{height}px"
+    box.style.left = f"{min(start_point.x, current_point.x)}px"
+    box.style.top = f"{min(start_point.y, current_point.y)}px"
+    box.style.width = f"{abs(current_point.x - start_point.x)}px"
+    box.style.height = f"{abs(current_point.y - start_point.y)}px"
 
 
-def on_map_mouseup(e):
-    """Handle mouseup for box selection - select BAs in box."""
-    if not state.box_select_mode or not state.box_start:
+def on_box_drag_mousemove(event):
+    """Resize the box while the button is held, wherever the pointer is."""
+    if not state.box_select_mode or state.box_start is None:
         return
+    if not (getattr(event, "buttons", 1) & 1):
+        # The button was released outside the window, so no mouseup arrived.
+        cancel_box_selection()
+        return
+    _update_selection_box(state.map.mouseEventToContainerPoint(event))
 
-    # Remove visual box
-    box = document.getElementById("selectionBox")
-    if box:
-        box.remove()
 
-    # Create bounds from start and end points
-    end_latlng = e.latlng
-    bounds = L.latLngBounds(state.box_start, end_latlng)
+def on_box_drag_mouseup(event):
+    """Finish the box selection, including when released outside the map."""
+    if not state.box_select_mode or state.box_start is None:
+        return
+    finish_box_selection(
+        state.map.mouseEventToLatLng(event),
+        state.map.mouseEventToContainerPoint(event),
+    )
 
-    # Find all BAs whose centroid is within bounds
+
+def finish_box_selection(end_latlng, end_point):
+    """Add every BA whose centroid lies in the dragged box to the selection."""
+    start_latlng = state.box_start
+    start_point = state.map.latLngToContainerPoint(start_latlng)
+    cancel_box_selection()
+
+    dragged = (
+        abs(end_point.x - start_point.x) > BOX_CLICK_TOLERANCE_PX
+        or abs(end_point.y - start_point.y) > BOX_CLICK_TOLERANCE_PX
+    )
+    if not dragged:
+        # A plain click: leave it to the BA click handler.
+        return
+    # A drag that starts and ends on the same BA also fires a click on it.
+    state.suppress_box_click = True
+
+    bounds = L.latLngBounds(start_latlng, end_latlng)
     selected_count = 0
     for ba_id, (lat, lng) in state.ba_centroids.items():
-        point = L.latLng(lat, lng)
-        if bounds.contains(point):
-            # Add to selection if not already selected
-            if ba_id not in state.selected_bas:
-                state.selected_bas.add(ba_id)
-                layer = state.ba_layers.get(ba_id)
-                if layer:
-                    outline_color = get_outline_color(ba_id)
-                    layer.setStyle(
-                        to_js(
-                            {
-                                "fillColor": "#2196F3",
-                                "fillOpacity": 0.6,
-                                "color": outline_color,
-                                "weight": 3,
-                            }
-                        )
-                    )
-                selected_count += 1
+        if ba_id in state.selected_bas or not bounds.contains(L.latLng(lat, lng)):
+            continue
+        state.selected_bas.add(ba_id)
+        layer = state.ba_layers.get(ba_id)
+        if layer:
+            layer.setStyle(
+                to_js(
+                    {
+                        "fillColor": "#2196F3",
+                        "fillOpacity": 0.6,
+                        "color": get_outline_color(ba_id),
+                        "weight": 3,
+                    }
+                )
+            )
+        selected_count += 1
 
-    state.box_start = None
     update_selected_display()
-
     if selected_count > 0:
         set_status(f"Added {selected_count} BAs to selection.", "info")
+
+
+_BOX_DRAG_PROXIES = {
+    "mousemove": create_proxy(on_box_drag_mousemove),
+    "mouseup": create_proxy(on_box_drag_mouseup),
+}
 
 
 def on_copy_yaml(event):
@@ -11300,9 +11340,8 @@ async def main():
         )
 
         # Map events for box selection
+        # Box drags are then tracked page-wide; see _set_box_drag_listeners.
         state.map.on("mousedown", create_proxy(on_map_mousedown))
-        state.map.on("mousemove", create_proxy(on_map_mousemove))
-        state.map.on("mouseup", create_proxy(on_map_mouseup))
 
         # Start in box select mode (disable map dragging)
         state.map.dragging.disable()

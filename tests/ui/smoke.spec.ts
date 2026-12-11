@@ -44,6 +44,33 @@ test.describe('Smoke Tests', () => {
         await expect(page.locator('#planningPeriodRows .planning-period-row')).toHaveCount(1);
     });
 
+    test('box selection finishes when released outside the map', async () => {
+        const page = suite.getPage();
+        await goToWizardStep(page, 1);
+        await page.locator('#boxModeBtn').click();
+        await page.locator('#clearSelectionBtn').click();
+        await expect(page.locator('#selectedCount')).toHaveText('0');
+
+        const map = await page.locator('#map').boundingBox();
+        if (!map) throw new Error('map not visible');
+        // Drag from the map's top-right corner and release over the sidebar.
+        await page.mouse.move(map.x + map.width - 5, map.y + 5);
+        await page.mouse.down();
+        await page.mouse.move(map.x + map.width / 2, map.y + map.height / 2, { steps: 5 });
+        await page.mouse.move(map.x - 40, map.y + map.height - 5, { steps: 5 });
+        await page.mouse.up();
+        await expect(page.locator('#selectedCount')).toHaveText(
+            await page.locator('#totalCount').innerText(),
+        );
+        await expect(page.locator('.selection-box')).toHaveCount(0);
+
+        // Moving back over the map without a button held draws no box.
+        await page.mouse.move(map.x + 10, map.y + map.height / 2);
+        await page.mouse.move(map.x + map.width - 10, map.y + map.height / 2, { steps: 5 });
+        await expect(page.locator('.selection-box')).toHaveCount(0);
+        await page.locator('#clearSelectionBtn').click();
+    });
+
     test('switches ReEDS base zones and exports matching region YAML', async () => {
         const page = suite.getPage();
         await goToWizardStep(page, 1);
