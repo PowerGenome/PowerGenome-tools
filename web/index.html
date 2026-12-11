@@ -246,14 +246,6 @@
             display: block;
         }
 
-        .z90-input-note {
-            display: none;
-        }
-
-        .z90-zone .z90-input-note {
-            display: block;
-        }
-
         /* ── Step 1: Split layout ────────────────────────────── */
         #step1-layout {
             display: grid;
@@ -2801,11 +2793,6 @@
                     <h2>Interconnection</h2>
                 </div>
 
-                <p class="z90-input-note status info">
-                    Built-in network costs and resource group generation are available for z134.
-                    For z90, supply network costs separately and upload matching LCOE files in Renewables.
-                </p>
-
                 <div id="resourceGroupStatus" class="status info" style="display: none;">
                     Configure interconnection settings and generate resource group files.
                 </div>
@@ -3051,9 +3038,6 @@
                     Generated settings use the combined zone-set inputs from
                     <a href="https://github.com/gschivley/PowerGenome-data/pull/41">PowerGenome-data PR #41</a>
                     or a release that includes them. The z134-only core download predates these inputs.
-                </p>
-                <p class="z90-input-note status info">
-                    Supply z90 network costs and matching renewable resource groups at the paths in data.yml.
                 </p>
 
                 <div class="section">

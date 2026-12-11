@@ -8,6 +8,7 @@ Tests for web/calc_network.py — unit and integration coverage for:
 """
 
 import importlib.util
+import math
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -20,7 +21,9 @@ import pytest
 # ---------------------------------------------------------------------------
 
 _WEB_DIR = Path(__file__).parent.parent / "web"
-_NETWORK_DATA_DIR = _WEB_DIR / "data" / "network_data"
+_NETWORK_DATA_ROOT = _WEB_DIR / "data" / "network_data"
+_NETWORK_DATA_DIR = _NETWORK_DATA_ROOT / "z134"
+_REGION_SETS_DIR = _WEB_DIR / "data" / "region_sets"
 
 if str(_WEB_DIR) not in sys.path:
     sys.path.insert(0, str(_WEB_DIR))
@@ -602,6 +605,79 @@ def test_calculate_network_from_frames_empty_result_when_no_cross_region_edges()
 
 
 # ===========================================================================
+# 5b. Multi-hop fallbacks when major metros have no direct edge
+# ===========================================================================
+
+
+def _wide_region_frames():
+    """Two wide regions whose large metros are only linked through small metros.
+
+    West: big metro W (2M) and small metro w (100k) near the border.
+    East: big metro E (3M) and small metro e (100k) near the border.
+    Edges: W–w, w–e (the border crossing) and e–E.  There is no W–E edge.
+    """
+    nodes = pd.DataFrame(
+        {
+            "msa_id": ["W", "w", "e", "E"],
+            "pop": [2_000_000.0, 100_000.0, 100_000.0, 3_000_000.0],
+            "base_region": ["b1", "b2", "b3", "b4"],
+        }
+    )
+    edges = pd.DataFrame(
+        {
+            "start_id": [10, 20, 30],
+            "dest_id": [21, 31, 40],
+            "u": ["W", "w", "e"],
+            "v": ["w", "e", "E"],
+            "u_base_region": ["b1", "b2", "b3"],
+            "v_base_region": ["b2", "b3", "b4"],
+            "cost": [100_000.0, 50_000.0, 200_000.0],
+            "dist": [300.0, 100.0, 500.0],
+            "line_loss_frac": [0.02, 0.01, 0.03],
+        }
+    )
+    topology = pd.DataFrame({"region_from_base": ["b2"], "region_to_base": ["b3"]})
+    return nodes, edges, topology
+
+
+def test_interregional_fallback_routes_through_small_metros():
+    """A region pair with no direct major-to-major edge still gets a cost row."""
+    nodes, edges, topology = _wide_region_frames()
+    settings = {
+        "model_regions": ["West", "East"],
+        "region_aggregations": {"West": ["b1", "b2"], "East": ["b3", "b4"]},
+    }
+    result = calculate_network_from_frames(nodes, edges, topology, settings=settings)
+
+    assert len(result) == 1
+    row = result.iloc[0]
+    # Path W → w → e → E: costs and distances add, losses compound
+    assert row["interconnect_cost_mw"] == pytest.approx(350_000.0)
+    assert row["mw-km_per_mw"] == pytest.approx(900.0)
+    assert row["line_loss_frac"] == pytest.approx(1 - 0.98 * 0.99 * 0.97)
+    # The reported substations are the hop that crosses the border
+    if row["start_region"] == "West":
+        assert (row["start_id"], row["dest_id"]) == (20, 31)
+    else:
+        assert (row["start_id"], row["dest_id"]) == (31, 20)
+
+
+def test_edges_with_missing_cost_are_ignored():
+    """An edge with a NaN cost is dropped instead of breaking the path search."""
+    nodes, edges, topology = _wide_region_frames()
+    nodes.loc[nodes["msa_id"] == "w", "pop"] = 1_500_000.0  # two majors in West
+    edges.loc[0, "cost"] = float("nan")  # the only W–w link
+    settings = {
+        "model_regions": ["West", "East"],
+        "region_aggregations": {"West": ["b1", "b2"], "East": ["b3", "b4"]},
+    }
+    result = calculate_network_from_frames(nodes, edges, topology, settings=settings)
+
+    assert len(result) == 1
+    assert result["total_interconnect_cost_mw"].notna().all()
+
+
+# ===========================================================================
 # 6. output_path — CSV file is created with expected columns
 # ===========================================================================
 
@@ -724,12 +800,12 @@ def app(cluster_app_module):
 def test_reset_clears_network_costs_df_keeps_cache(app):
     """reset_region_dependent_state nulls network_costs_df without touching the cache."""
     app.state.network_costs_df = "some_dataframe"
-    app.state.network_data_cache = "cached_data"
+    app.state.network_data_cache = {"z134": "cached_data"}
 
     app.reset_region_dependent_state()
 
     assert app.state.network_costs_df is None
-    assert app.state.network_data_cache == "cached_data"
+    assert app.state.network_data_cache == {"z134": "cached_data"}
 
 
 # ---------------------------------------------------------------------------
@@ -761,7 +837,7 @@ async def test_run_network_cost_sets_costs_df(app):
     topo_df = pd.read_csv(_NETWORK_DATA_DIR / "topology_base.csv")
 
     # Pre-seed the cache so _ensure_network_data_cache becomes a no-op
-    app.state.network_data_cache = (nodes_df, edges_df, topo_df)
+    app.state.network_data_cache = {"z134": (nodes_df, edges_df, topo_df)}
     app.state.region_aggregations = {"WestCoast": ["p1"], "Northwest": ["p2"]}
     app.state.network_costs_df = None
 
@@ -779,7 +855,7 @@ async def test_run_network_cost_result_has_expected_columns(app):
     edges_df = pd.read_parquet(_NETWORK_DATA_DIR / "edges.parquet")
     topo_df = pd.read_csv(_NETWORK_DATA_DIR / "topology_base.csv")
 
-    app.state.network_data_cache = (nodes_df, edges_df, topo_df)
+    app.state.network_data_cache = {"z134": (nodes_df, edges_df, topo_df)}
     app.state.region_aggregations = {"WestCoast": ["p1"], "Northwest": ["p2"]}
 
     await app._run_network_cost_calculation()
@@ -800,7 +876,7 @@ async def test_run_network_cost_result_has_expected_columns(app):
 async def test_run_network_cost_handles_exception_gracefully(app):
     """If the calculation raises, network_costs_df is set to None and no exception propagates."""
     # Pre-seed cache with a broken DataFrame to force a downstream error
-    app.state.network_data_cache = ("not_a_df", "not_a_df", "not_a_df")
+    app.state.network_data_cache = {"z134": ("not_a_df", "not_a_df", "not_a_df")}
     app.state.region_aggregations = {"R1": ["p1"]}
     app.state.network_costs_df = "previous_value"
 
@@ -808,3 +884,91 @@ async def test_run_network_cost_handles_exception_gracefully(app):
     await app._run_network_cost_calculation()
 
     assert app.state.network_costs_df is None
+
+
+# ---------------------------------------------------------------------------
+# 8. Zone sets: each has its own network data, loaded and cached separately
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("zone_set", ["z134", "z90"])
+def test_network_data_zones_match_region_set(zone_set):
+    """Every base zone has nodes, and nodes/topology use only that zone set's IDs."""
+    zones = set(pd.read_csv(_REGION_SETS_DIR / zone_set / "hierarchy.csv")["ba"])
+    data_dir = _NETWORK_DATA_ROOT / zone_set
+    nodes = pd.read_csv(data_dir / "nodes.csv", dtype={"msa_id": str})
+    edges = pd.read_parquet(data_dir / "edges.parquet")
+    topo = pd.read_csv(data_dir / "topology_base.csv")
+
+    assert set(nodes["base_region"]) == zones
+    assert set(topo["region_from_base"]) | set(topo["region_to_base"]) <= zones
+    assert set(edges["u_base_region"]) | set(edges["v_base_region"]) <= zones
+    assert edges["cost"].notna().all()
+
+
+def test_z90_network_costs_for_wide_aggregation():
+    """A z90 aggregation spanning the country yields finite costs for every pair."""
+    hierarchy = pd.read_csv(_REGION_SETS_DIR / "z90" / "hierarchy.csv")
+    aggregations = hierarchy.groupby("interconnect")["ba"].apply(list).to_dict()
+    data_dir = _NETWORK_DATA_ROOT / "z90"
+    nodes = pd.read_csv(data_dir / "nodes.csv", dtype={"msa_id": str})
+    edges = pd.read_parquet(data_dir / "edges.parquet")
+    topo = pd.read_csv(data_dir / "topology_base.csv")
+    settings = {
+        "model_regions": list(aggregations),
+        "region_aggregations": aggregations,
+    }
+
+    result = calculate_network_from_frames(nodes, edges, topo, settings=settings)
+
+    assert len(result) > 0
+    assert set(result["start_region"]) == set(aggregations)
+    assert result["total_interconnect_cost_mw"].map(math.isfinite).all()
+
+
+async def test_network_data_cache_loads_selected_zone_set(app, monkeypatch):
+    """Each zone set is fetched from its own folder once and cached separately."""
+    urls = []
+
+    async def fake_fetch(url, **kwargs):
+        urls.append(url)
+        return url
+
+    monkeypatch.setattr(app, "_fetch_csv_df", fake_fetch)
+    monkeypatch.setattr(app, "_fetch_parquet_df", fake_fetch)
+
+    z90 = await app._ensure_network_data_cache("z90")
+    await app._ensure_network_data_cache("z90")
+    z134 = await app._ensure_network_data_cache("z134")
+
+    assert z90 == (
+        "./data/network_data/z90/nodes.csv",
+        "./data/network_data/z90/edges.parquet",
+        "./data/network_data/z90/topology_base.csv",
+    )
+    assert z134[0] == "./data/network_data/z134/nodes.csv"
+    assert len(urls) == 6
+    assert set(app.state.network_data_cache) == {"z134", "z90"}
+
+
+async def test_run_network_cost_uses_current_zone_set(app):
+    """Network costs for a z90 aggregation are computed from the z90 data."""
+    data_dir = _NETWORK_DATA_ROOT / "z90"
+    app.state.network_data_cache = {
+        "z90": (
+            pd.read_csv(data_dir / "nodes.csv", dtype={"msa_id": str}),
+            pd.read_parquet(data_dir / "edges.parquet"),
+            pd.read_csv(data_dir / "topology_base.csv"),
+        )
+    }
+    app.state.zone_set = "z90"
+    app.state.region_aggregations = {
+        "West": ["WA_W", "WA_E"],
+        "Oregon": ["OR_W", "OR_E"],
+    }
+
+    await app._run_network_cost_calculation()
+
+    df = app.state.network_costs_df
+    assert df is not None
+    assert set(df["start_region"]) == {"West", "Oregon"}
