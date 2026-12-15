@@ -1265,11 +1265,7 @@ async def load_reeds_region_inputs(zone_set):
     ):
         raise ValueError(f"{zone_set} zone IDs do not agree across the region inputs")
     if zone_set == "z134":
-        # Keep the additional clustering categories and connectivity links for z134.
-        categories = await _fetch_csv_df(
-            "./data/hierarchy.csv", usecols=["ba", "cendiv", "nercr-latest"]
-        )
-        hierarchy = hierarchy.merge(categories, on="ba", how="left", validate="1:1")
+        # Keep the additional connectivity links for z134.
         links = await _fetch_csv_df("./data/dummy_transmission_capacity.csv")
         existing_pairs = {
             frozenset(pair)
@@ -1327,7 +1323,7 @@ def configure_zone_set_controls(zone_set):
     for index in range(grouping.options.length):
         option = grouping.options.item(index)
         option.disabled = option.value not in state.hierarchy_df.columns
-    grouping.value = "nercr-latest" if zone_set == "z134" else "nercr"
+    grouping.value = "nercr"
     zone_count = len(state.all_bas)
     for field_id in ("targetRegions", "minRegions", "maxRegions"):
         field = document.getElementById(field_id)

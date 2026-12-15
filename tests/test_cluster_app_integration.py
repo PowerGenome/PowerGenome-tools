@@ -565,8 +565,11 @@ async def test_reeds_zone_inputs_support_demand_weighted_clustering(
     zone_requests = [url for url in requested if "/region_sets/" in url]
     assert len(zone_requests) == 6
     assert all(f"/{zone_set}/" in url for url in zone_requests)
+    expected_columns = pd.read_csv(
+        data_dir / "region_sets" / zone_set / "hierarchy.csv", nrows=0
+    ).columns
+    assert set(hierarchy.columns) == set(expected_columns)
     if zone_set == "z134":
-        assert hierarchy[["cendiv", "nercr-latest"]].notna().all().all()
         assert {"p19", "p20"} in (
             set(pair)
             for pair in transmission[["region_from", "region_to"]].itertuples(
