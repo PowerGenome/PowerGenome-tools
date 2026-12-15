@@ -181,8 +181,8 @@ def test_build_resource_group_json_defaults():
     assert result == {
         "technology": "utilitypv",
         "metadata": "lcoe_output.csv",
-        "profiles": "solar_rev_profiles_20240801_tidy.parquet",
-        "site_map": "solar_site_mapping_20240801.parquet",
+        "profiles": "solar_rev_profiles_tidy.parquet",
+        "site_map": "solar_site_mapping.parquet",
     }
 
 

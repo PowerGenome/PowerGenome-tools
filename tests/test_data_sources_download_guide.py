@@ -205,11 +205,11 @@ class TestDataSourcesConfig:
         assert "RESOURCE_GROUPS" in by_id["resource_groups"]["settings_keys"]
 
     def test_core_deposit_files_match_manifest(self, cluster_app):
-        """The core deposit lists exactly the 15 files in the current manifest.
+        """The core deposit lists exactly the 18 files in the 2026.12.15.v1 release.
 
-        nerc_reserve_margins_vintage.json was removed on PowerGenome-data main
-        (commit 258e681); the assertion is intentional and must be updated if the
-        manifest's file set changes.
+        reserve_margins.csv was removed in 2026.12.15.v1 (nerc_reserve_margins.csv
+        replaces it) and four reference tables were added. The assertion is
+        intentional and must be updated if the manifest's file set changes.
         """
         by_id = {d["id"]: d for d in cluster_app.DATA_SOURCES}
         core_files = set(by_id["core"]["files"])
@@ -219,17 +219,21 @@ class TestDataSourcesConfig:
             "distributed_profiles.parquet",
             "dollar_year_adjustment.csv",
             "fuel_prices.parquet",
+            "generator_project_inventory.csv",
             "nerc_reserve_margins.csv",
             "operational_constraints_reeds.csv",
             "plant_region_map.csv",
             "reeds_generators_transformed.csv",
             "reeds_load_transformed.parquet",
+            "reeds_zone_counties.csv",
+            "reeds_zone_geography.csv",
             "regional_cost_multipliers.csv",
-            "reserve_margins.csv",
             "technology_costs_atb.parquet",
             "technology_heat_rates_nrelatb.csv",
             "transmission_capacity_reeds.csv",
+            "transmission_expansion_cost_reeds.csv",
         }
+        assert "reserve_margins.csv" not in core_files
 
     def test_profiles_deposit_files_match_manifest(self, cluster_app):
         """The profiles deposit lists exactly the 6 files in its manifest.
@@ -242,16 +246,20 @@ class TestDataSourcesConfig:
         profiles_files = set(by_id["profiles"]["files"])
         assert len(profiles_files) == 6
         assert profiles_files == {
-            "offshorewind_rev_profiles_20240801_tidy.parquet",
-            "offshorewind_site_mapping_20240801.parquet",
-            "onshorewind_rev_profiles_20240801_tidy.parquet",
-            "onshorewind_site_mapping_20240801.parquet",
-            "solar_rev_profiles_20240801_tidy.parquet",
-            "solar_site_mapping_20240801.parquet",
+            "offshorewind_rev_profiles_tidy.parquet",
+            "offshorewind_site_mapping.parquet",
+            "onshorewind_rev_profiles_tidy.parquet",
+            "onshorewind_site_mapping.parquet",
+            "solar_rev_profiles_tidy.parquet",
+            "solar_site_mapping.parquet",
         }
 
     def test_resource_groups_deposit_files_match_manifest(self, cluster_app):
         """The resource_groups deposit lists exactly the 15 files in its manifest.
+
+        In 2026.12.15.v1 the profile files lost their dates and year ranges,
+        the hydro metadata split into conventional and run-of-river files, and
+        existing_osw_profiles.csv was dropped.
 
         The resource_groups deposit ("PowerGenome Existing Renewable Resource
         Groups") gained a real file list; the assertion is intentional and must
@@ -261,21 +269,21 @@ class TestDataSourcesConfig:
         resource_groups_files = set(by_id["resource_groups"]["files"])
         assert len(resource_groups_files) == 15
         assert resource_groups_files == {
-            "existing_hydro_reeds_ba_metadata.csv",
+            "existing_hydro_conventional_reeds_ba_metadata.csv",
+            "existing_hydro_run_of_river_reeds_ba_metadata.csv",
             "existing_offshorewind_reeds_ba_metadata.csv",
-            "existing_onshore_wind_reeds_ba_profiles_20250513_tidy.parquet",
             "existing_onshorewind_reeds_ba_metadata.csv",
-            "existing_osw_profiles.csv",
-            "existing_osw_profiles_tidy.parquet",
             "existing_solar_reeds_ba_metadata.csv",
-            "existing_solar_reeds_ba_profiles_20250513_tidy.parquet",
-            "hydro_conventional_2007_2013.parquet",
-            "hydro_run_of_river_2007_2013.parquet",
+            "hydro_conventional.parquet",
+            "hydro_run_of_river.parquet",
+            "offshore_wind.parquet",
+            "onshore_wind.parquet",
             "regional_hydro_True.json",
             "regional_offshorewind_True.json",
             "regional_small_hydro_True.json",
             "regional_solar_photovoltaic_True.json",
             "regional_wind_True.json",
+            "solar_photovoltaic.parquet",
         }
 
     def test_deposit_urls_match_production_zenodo_records(self, cluster_app):
@@ -284,8 +292,8 @@ class TestDataSourcesConfig:
         assert {
             deposit_id: deposit["url"] for deposit_id, deposit in by_id.items()
         } == {
-            "core": "https://zenodo.org/records/22233228",
-            "resource_groups": "https://zenodo.org/records/22235662",
+            "core": "https://zenodo.org/records/25256662",
+            "resource_groups": "https://zenodo.org/records/25256713",
             "profiles": "https://zenodo.org/records/22235855",
         }
 
@@ -599,7 +607,7 @@ class TestRenderDataSourcesMd:
         """
         representatives = {
             "core": "reeds_generators_transformed.csv",
-            "profiles": "solar_rev_profiles_20240801_tidy.parquet",
+            "profiles": "solar_rev_profiles_tidy.parquet",
             "resource_groups": "regional_wind_True.json",
         }
         md = cluster_app.render_data_sources_md()
@@ -727,8 +735,8 @@ class TestRenderDataSourcesHtml:
         assert "<code>RESOURCE_GROUP_PROFILES</code>" in html
         assert "<code>RESOURCE_GROUPS</code>" in html
         for url in (
-            "https://zenodo.org/records/22233228",
-            "https://zenodo.org/records/22235662",
+            "https://zenodo.org/records/25256662",
+            "https://zenodo.org/records/25256713",
             "https://zenodo.org/records/22235855",
         ):
             assert url in html

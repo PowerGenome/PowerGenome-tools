@@ -70,9 +70,9 @@ Both ReEDS options load their own county-based boundaries, hierarchy, transmissi
 
 Switching zone sets clears the current selections and region definitions. **Copy** or **Download YAML** first to keep your work. Generated region YAML includes `zone_set` and preserves the original ReEDS IDs, including IDs such as `WA_W`. To reopen it, choose the matching zone set and paste it into the Manual editor.
 
-Existing Plants, ESR Policies, network costs, and wind and solar resource-group generation all use the selected zone set. Each zone set has its own network cost and fast-interconnection tables, built from full-pipeline runs on that zone set. The existing hydro groups cover both zone sets. The upstream existing wind and solar groups cover z134.
+Existing Plants, ESR Policies, network costs, and wind and solar resource-group generation all use the selected zone set. Each zone set has its own network cost and fast-interconnection tables, built from full-pipeline runs on that zone set. The existing wind, solar, offshore wind and hydro groups cover both zone sets.
 
-New settings exports filter the combined PowerGenome-data plant, load, transmission, fuel prices, distributed PV capacity and profiles, and regional cost multipliers by `zone_set`. Use the branch for PowerGenome-data PR #41 or a release that includes it. The z134-only core download predates the combined tables. [PowerGenome-data PR #41](https://github.com/gschivley/PowerGenome-data/pull/41)
+New settings exports filter the combined PowerGenome-data plant, load, transmission, fuel prices, distributed PV capacity and profiles, and regional cost multipliers by `zone_set`. Use PowerGenome-data release 2026.12.15 or later, which includes rows for both z134 and z90. Older z134-only downloads predate the combined tables.
 
 A saved workflow reopens with its recorded zone set. Older workflows default to z134. The Pacific Northwest hydro default uses the z90 zones that contain counties from the original z134 p1–p7 footprint.
 
@@ -1145,7 +1145,7 @@ Two optional PowerGenome settings in the generated files can significantly
 affect memory use and runtime. Both are opt-in: they appear in the generated
 files only as commented examples, and neither is required for a default export.
 
-* **`weather_year`** (in `data.yml`) - Selects the weather year used for renewable generation profiles and hourly demand. Accepts a single int (e.g. `2012`) or a list of ints (e.g. `[2012, 2013]`). A single year keeps profiles and demand at 8,760 hourly rows per site/region; listing multiple years concatenates the data (N × 8,760 rows), which increases PowerGenome's memory use, creates larger intermediate files, and lengthens processing and solver runtime. The generated `data.yml` includes a commented `# weather_year: 2012` example.
+* **`weather_year`** (in `data.yml`) - Selects the weather year used for renewable generation profiles and hourly demand. Accepts a single int (e.g. `2012`) or a list of ints (e.g. `[2012, 2013]`). The current data covers the 15 ReEDS weather years, 2007-2013 and 2016-2023; there is no 2014 or 2015. A single year keeps profiles and demand at 8,760 hourly rows per site/region; listing multiple years concatenates the data (N × 8,760 rows), which increases PowerGenome's memory use, creates larger intermediate files, and lengthens processing and solver runtime. The generated `data.yml` includes a commented `# weather_year: 2012` example.
 * **`clustering_n_jobs`** (in `data.yml`) - Controls how many parallel jobs (processes) PowerGenome uses when clustering new-build renewable profiles across model regions. The default is 1 (serial). Increasing it toward your machine's core count speeds up clustering substantially; however, each parallel job loads its own copy of the profile data, so peak memory use grows roughly in proportion to the number of jobs.
 
 #### Download All ZIP Structure
@@ -1236,20 +1236,20 @@ To fetch all three deposits into the suggested folders, run one command per depo
 
 ```bash
 # PowerGenome Input Data (core) -> data_location
-download_zenodo_data 22233228 -d "~/PowerGenome-data/data"
+download_zenodo_data 25256662 -d "~/PowerGenome-data/data"
 
 # PowerGenome Renewable Resource Profiles -> RESOURCE_GROUP_PROFILES
 download_zenodo_data 22235855 -d "~/PowerGenome-data/resource_profiles"
 
 # PowerGenome Existing Renewable Resource Groups -> second RESOURCE_GROUPS entry
-download_zenodo_data 22235662 -d "~/PowerGenome-data/existing_resource_groups"
+download_zenodo_data 25256713 -d "~/PowerGenome-data/existing_resource_groups"
 ```
 
 The command downloads concurrently, resumes interrupted transfers, and verifies each file's MD5 checksum. `-d` sets the destination folder; `-sf settings` instead uses the `data_location` from your settings file.
 
-* **PowerGenome Input Data (core)** - The 15 files referenced by `data.yml` (`reeds_generators_transformed.csv`, `plant_region_map.csv`, `technology_costs_atb.parquet`, `technology_heat_rates_nrelatb.csv`, `operational_constraints_reeds.csv`, `transmission_capacity_reeds.csv`, `fuel_prices.parquet`, `dollar_year_adjustment.csv`, `reeds_load_transformed.parquet`, `regional_cost_multipliers.csv`, `distributed_capacity.parquet`, `distributed_profiles.parquet`, `reserve_margins.csv`, `nerc_reserve_margins.csv`, `cpi_data.csv`). Feeds the `data_location` settings key. [Zenodo record 22233228](https://zenodo.org/records/22233228). Suggested folder: `~/PowerGenome-data/data`.
-* **PowerGenome Renewable Resource Profiles** - Hourly capacity-factor profiles for new-build renewables. Feeds `RESOURCE_GROUP_PROFILES`. [Zenodo record 22235855](https://zenodo.org/records/22235855). Suggested folder: `~/PowerGenome-data/resource_profiles`.
-* **PowerGenome Existing Renewable Resource Groups** - Resource group metadata for existing renewable generators. The second `RESOURCE_GROUPS` entry points to this deposit's folder; the first entry is the region-specific folder for the new-build wind/solar resource groups generated in Step 7 and included automatically in the Export ZIP. [Zenodo record 22235662](https://zenodo.org/records/22235662). Suggested folder: `~/PowerGenome-data/existing_resource_groups`.
+* **PowerGenome Input Data (core)** - 18 files. Most are referenced by `data.yml` (`reeds_generators_transformed.csv`, `plant_region_map.csv`, `technology_costs_atb.parquet`, `technology_heat_rates_nrelatb.csv`, `operational_constraints_reeds.csv`, `transmission_capacity_reeds.csv`, `fuel_prices.parquet`, `dollar_year_adjustment.csv`, `reeds_load_transformed.parquet`, `regional_cost_multipliers.csv`, `distributed_capacity.parquet`, `distributed_profiles.parquet`); the rest are reference tables (`nerc_reserve_margins.csv`, `cpi_data.csv`, `generator_project_inventory.csv`, `reeds_zone_counties.csv`, `reeds_zone_geography.csv`, `transmission_expansion_cost_reeds.csv`). Zone-specific tables carry a `zone_set` column for z134 and z90. Feeds the `data_location` settings key. [Zenodo record 25256662](https://zenodo.org/records/25256662). Suggested folder: `~/PowerGenome-data/data`.
+* **PowerGenome Renewable Resource Profiles** - Hourly capacity-factor profiles for new-build renewables (`<tech>_rev_profiles_tidy.parquet` and `<tech>_site_mapping.parquet` for solar, onshore wind and offshore wind), for weather years 2007-2013 and 2016-2023. Feeds `RESOURCE_GROUP_PROFILES`. [Zenodo record 22235855](https://zenodo.org/records/22235855). Suggested folder: `~/PowerGenome-data/resource_profiles`.
+* **PowerGenome Existing Renewable Resource Groups** - Resource groups and hourly profiles for existing renewable and hydro generators, covering z134 and z90 and weather years 2007-2013 and 2016-2023. The second `RESOURCE_GROUPS` entry points to this deposit's folder; the first entry is the region-specific folder for the new-build wind/solar resource groups generated in Step 7 and included automatically in the Export ZIP. [Zenodo record 25256713](https://zenodo.org/records/25256713). Suggested folder: `~/PowerGenome-data/existing_resource_groups`.
 
 The section also includes a copy-paste-ready `data.yml` snippet pointing each setting at its suggested folder. The snippet reflects the current **Region Name** entered in Step 7: the first `RESOURCE_GROUPS` entry uses that name (the region-specific folder included in the Export ZIP), so it updates live if you change the Region Name. The second `RESOURCE_GROUPS` entry points to the existing resource groups deposit — download it from Zenodo and update the path to your local copy.
 
@@ -1261,7 +1261,7 @@ RESOURCE_GROUPS:
 RESOURCE_GROUP_PROFILES: "~/PowerGenome-data/resource_profiles"
 ```
 
-**Data versioning**: Releases are versioned by date (`data_version`, for example `2026.08.14`; same-day releases get a suffix). Each file also carries its own element version recording when the data was last updated. Zenodo keeps every version of a deposit, and release notes list files added, updated, or removed. Settings generated by this tool target the latest release—if you already have an older copy of the data, check the Zenodo release notes for changed files before reusing it.
+**Data versioning**: Releases are versioned by date (`data_version`, for example `2026.12.15`; same-day releases get a suffix). Each file also carries its own element version recording when the data was last updated. Zenodo keeps every version of a deposit, and release notes list files added, updated, or removed. Settings generated by this tool target the latest release—if you already have an older copy of the data, check the Zenodo release notes for changed files before reusing it.
 
 The same instructions are written to `DATA_SOURCES.md` at the root of the **Download All** ZIP so they travel with your settings, including the `download_zenodo_data` command for each deposit. The section is rendered from a single `DATA_SOURCES` configuration block in `web/cluster_app.py`; the three production Zenodo deposits listed above are available for download.
 
