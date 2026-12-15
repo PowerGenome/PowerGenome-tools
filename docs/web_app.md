@@ -64,13 +64,13 @@ The Regions step allows you to define model regions using two different approach
 | Base zones | Available workflow |
 | --- | --- |
 | **ReEDS z134** (default) | Full settings wizard using the 134-zone county footprints |
-| **ReEDS z90** | Wizard steps and settings export with the 90-zone county footprints. Supply network costs and resource groups separately. |
+| **ReEDS z90** | Full settings wizard using the 90-zone county footprints |
 
 Both ReEDS options load their own county-based boundaries, hierarchy, transmission links, 2050 annual demand weights, plant assignments, and population weights. The transmission and demand inputs come from the same PowerGenome-data build. The hierarchy selector offers the categories available for the selected zone set. z134 also includes Census Division and NERC - latest.
 
 Switching zone sets clears the current selections and region definitions. **Copy** or **Download YAML** first to keep your work. Generated region YAML includes `zone_set` and preserves the original ReEDS IDs, including IDs such as `WA_W`. To reopen it, choose the matching zone set and paste it into the Manual editor.
 
-Existing Plants and ESR Policies use the selected zone set. Built-in network costs and geospatial resource-group generation are available for z134. With z90, upload matching wind and solar LCOE tables in Renewables and supply network costs and matching resource-group data separately. The existing hydro groups cover both zone sets. The upstream existing wind and solar groups cover z134.
+Existing Plants, ESR Policies, network costs, and wind and solar resource-group generation all use the selected zone set. Each zone set has its own network cost and fast-interconnection tables, built from full-pipeline runs on that zone set. The existing hydro groups cover both zone sets. The upstream existing wind and solar groups cover z134.
 
 New settings exports filter the combined PowerGenome-data plant, load, transmission, fuel prices, distributed PV capacity and profiles, and regional cost multipliers by `zone_set`. Use the branch for PowerGenome-data PR #41 or a release that includes it. The z134-only core download predates the combined tables. [PowerGenome-data PR #41](https://github.com/gschivley/PowerGenome-data/pull/41)
 
@@ -979,6 +979,8 @@ The default interconnection cost applies to resources like natural gas, batterie
 ### Geospatial Resource Files
 
 For wind and solar resources with specific geospatial locations and generation profiles tied to those locations, interconnection costs are calculated dynamically based on how regions are aggregated. These calculations use the fast interconnection algorithm to estimate the cost of connecting each candidate project area (CPA) to the transmission network.
+
+The candidate connections come from full-pipeline runs on the selected base zones (`web/fast_interconnection/data/z134/` or `web/fast_interconnection/data/z90/`). Each folder's `metadata.json` lists the runs used.
 
 The results are saved in parquet files that include:
 

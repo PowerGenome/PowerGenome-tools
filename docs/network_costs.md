@@ -95,7 +95,14 @@ For each region pair in the topology:
 2. Choose the single lowest-cost candidate.
 3. Keep that link as the interregional component for the canonical pair row.
 
-If no valid candidate exists for a region pair, that row is omitted.
+The substation cost table only has routes from each substation to nearby metros, so
+wide regions can have no direct link between their major MSAs (for example a
+region whose only large metro is Seattle next to one whose only large metro is
+Minneapolis). In that case the app uses the cheapest multi-hop path from a major
+MSA in one region to a major MSA in the other, passing through any MSAs in the two
+regions. Costs and distances are added along the path and line losses compound.
+
+If no direct link or path exists for a region pair, that row is omitted.
 
 ## Total Metrics
 
@@ -123,13 +130,13 @@ The sections below summarize data dependencies and implementation details for de
 
 #### Required network data files
 
-The calculator uses preprocessed files from:
+Each base zone set has its own preprocessed files in `web/data/network_data/<zone_set>/` (`z134` or `z90`):
 
-* `web/data/network_data/nodes.csv`
-* `web/data/network_data/edges.parquet`
-* `web/data/network_data/topology_base.csv`
+* `nodes.csv`
+* `edges.parquet`
+* `topology_base.csv`
 
-At runtime in the web app, these are fetched once and cached.
+The web app loads the files for the selected zone set. Each zone set is fetched once and cached. `metadata.json` in each folder records that zone set's sources and counts. `web/data/network_data/metadata.json` lists the full-pipeline runs whose routes were added to the edge tables.
 
 #### Required settings fields
 
@@ -152,6 +159,7 @@ Region mapping is built from these fields. If no aggregation is provided, each l
 
 The implementation is in `web/calc_network.py`, function `calculate_network_from_frames`.
 
+1. Drop edges whose `cost` is missing, negative, or infinite (they would break the shortest-path searches).
 1. Apply model-region mapping:
    * Map base regions in nodes, edges, and topology to model regions using `model_regions` + `region_aggregations`.
    * Drop rows that cannot be mapped.
@@ -170,6 +178,7 @@ The implementation is in `web/calc_network.py`, function `calculate_network_from
 5. Compute interregional component per topology pair:
    * For each canonical topology row (`start_region`, `dest_region`), evaluate candidate edges connecting major MSAs across the two regions.
    * Choose the single candidate edge with minimum `cost`.
+   * If there is no candidate edge, find the cheapest path from a start-region major MSA to a destination-region major MSA on an MSA-level graph of all edges within the two regions. Cost and distance are summed and losses compounded along the path; `start_id`/`dest_id` are the substations of the hop that crosses between the regions.
    * Store the result under a deterministic region ordering so reverse duplicates are not emitted.
 6. Assemble totals:
    * Total metrics are interregional value plus start-region intraregional adder plus destination-region intraregional adder.
@@ -206,9 +215,11 @@ The value comes from the `NETWORK_COST_DOLLAR_YEAR` constant in `web/calc_networ
 * Regions without any MSA above the threshold use their largest MSA as fallback.
 * If a region has fewer than two major MSAs, intraregional adders for that region remain zero.
 * If no valid within-region paths exist among major MSAs, intraregional adders remain zero.
-* If no candidate interregional edge exists for a topology pair, that pair is omitted from output.
+* If no candidate interregional edge exists for a topology pair, the cheapest multi-hop path through MSAs in the two regions is used.
+* If no path exists either, that pair is omitted from output.
 * If mapped topology is empty, topology is inferred from observed cross-region edges and canonicalized to one row per pair.
 * Unmapped rows (nodes/edges/topology) are dropped during region mapping.
+* Edges with a missing, negative, or infinite `cost` are ignored.
 * Topology self-loops are removed.
 
 !!! note

@@ -67,6 +67,7 @@ from esr_utils import (
     get_qualified_technologies,
     get_state_policy_value,
     get_states_in_region,
+    migrate_legacy_tech_keys,
     split_bas_by_trading_zones,
 )
 from fast_interconnection.fast_assign import fast_assign_cpas
@@ -174,6 +175,7 @@ class AppState:
         self.ba_centroids = {}  # ba_id -> (lat, lng) for box selection
         self.box_select_mode = True  # Default to box select mode
         self.box_start = None
+        self.suppress_box_click = False  # skip the click that ends a box drag
         self.group_colors = {}  # group_value -> outline color
         self.group_fill_colors = {}  # group_value -> light fill color
         self.ba_to_group = {}  # ba_id -> group_value
@@ -220,7 +222,9 @@ class AppState:
         self.ccs_disposal_cost_map = {}  # tech_name -> disposal cost override
 
         # Resource groups (Fast interconnection)
-        self.fast_interconnection_data = None  # cached parquet/csv dataframes
+        # Cached parquet/csv dataframes for one zone set at a time (they are large)
+        self.fast_interconnection_data = None
+        self.fast_interconnection_zone_set = None  # zone set of the cached data
         self.resource_group_files = {}  # filename -> bytes or str
         self.resource_group_assignments = None  # cached assignments dataframe
         self.uploaded_lcoe_onshorewind = None  # user-uploaded wind LCOE DataFrame
@@ -280,7 +284,8 @@ class AppState:
 
         # Network cost calculation
         self.network_costs_df = None  # pd.DataFrame result from calc_network
-        self.network_data_cache = None  # (nodes_df, edges_df, topo_df) loaded once
+        # zone_set -> (nodes_df, edges_df, topo_df), each loaded once
+        self.network_data_cache = {}
 
         # Last auto-derived default for the Step 7 "Region Name" input, used to
         # refresh it when regions change while preserving custom user names.
@@ -1056,6 +1061,9 @@ def toggle_ba_selection(ba_id, layer):
 
 def on_feature_click(e):
     """Handle click on a BA feature."""
+    if state.suppress_box_click:
+        state.suppress_box_click = False
+        return
     layer = e.target
     props = layer.feature.properties
     ba_id = props.rb
@@ -1331,10 +1339,7 @@ async def switch_zone_set(select, zone_set):
         state.is_clustered = False
         state.region_aggregations = None
         state.current_grouping = None
-        state.box_start = None
-        selection_box = document.getElementById("selectionBox")
-        if selection_box:
-            selection_box.remove()
+        cancel_box_selection()
         for field_id in ("yamlOut", "yamlRegionInput"):
             document.getElementById(field_id).value = ""
 
@@ -1360,10 +1365,6 @@ async def switch_zone_set(select, zone_set):
         state.settings_yamls = {}
         populate_settings_file_select()
         update_settings_preview()
-        document.body.classList.toggle("z90-zone", zone_set == "z90")
-        document.getElementById("generateResourceGroupsBtn").disabled = (
-            zone_set == "z90"
-        )
         set_status(f"Ready. Select from {zone_count} base zones.", "info")
     except Exception as exc:
         set_status(f"Could not load {zone_set} base zones: {exc}", "error")
@@ -3196,6 +3197,7 @@ window.on_region_mode_change = create_proxy(on_region_mode_change)
 
 def set_selection_mode(mode):
     """Set selection mode: 'click' or 'box'."""
+    cancel_box_selection()
     state.box_select_mode = mode == "box"
 
     # Update button styles
@@ -3235,97 +3237,135 @@ def on_box_mode(event):
     set_selection_mode("box")
 
 
+# Mouse movement (px) below which a box drag counts as a plain click.
+BOX_CLICK_TOLERANCE_PX = 4
+
+
+def _remove_selection_boxes():
+    """Remove every selection-box element, including any left by an earlier drag."""
+    for box in list(document.querySelectorAll(".selection-box")):
+        box.remove()
+
+
+def _set_box_drag_listeners(active):
+    """Track an in-progress box drag anywhere on the page, not just over the map.
+
+    Without page-level listeners a release outside the map is never seen, which
+    leaves the box stuck to the cursor and the selection unfinished.
+    """
+    method = "addEventListener" if active else "removeEventListener"
+    getattr(document, method)("mousemove", _BOX_DRAG_PROXIES["mousemove"])
+    getattr(document, method)("mouseup", _BOX_DRAG_PROXIES["mouseup"])
+
+
+def cancel_box_selection():
+    """Drop any in-progress box drag and its on-screen box."""
+    state.box_start = None
+    _set_box_drag_listeners(False)
+    _remove_selection_boxes()
+
+
 def on_map_mousedown(e):
-    """Handle mousedown for box selection."""
+    """Start a box selection on a primary-button press over the map."""
     if not state.box_select_mode:
         return
+    original = getattr(e, "originalEvent", None)
+    if original is not None and getattr(original, "button", 0) != 0:
+        return
 
+    cancel_box_selection()
+    state.suppress_box_click = False
     state.box_start = e.latlng
 
-    # Create visual selection box
     box = document.createElement("div")
     box.id = "selectionBox"
     box.className = "selection-box"
-
-    # Position at mouse
     container_point = state.map.latLngToContainerPoint(e.latlng)
     box.style.left = f"{container_point.x}px"
     box.style.top = f"{container_point.y}px"
     box.style.width = "0px"
     box.style.height = "0px"
+    document.getElementById("map").appendChild(box)
+    _set_box_drag_listeners(True)
 
-    map_container = document.getElementById("map")
-    map_container.appendChild(box)
 
-
-def on_map_mousemove(e):
-    """Handle mousemove for box selection."""
-    if not state.box_select_mode or not state.box_start:
-        return
-
+def _update_selection_box(current_point):
     box = document.getElementById("selectionBox")
     if not box:
         return
-
-    # Get start and current container points
     start_point = state.map.latLngToContainerPoint(state.box_start)
-    current_point = state.map.latLngToContainerPoint(e.latlng)
-
-    # Calculate box dimensions
-    min_x = min(start_point.x, current_point.x)
-    min_y = min(start_point.y, current_point.y)
-    width = abs(current_point.x - start_point.x)
-    height = abs(current_point.y - start_point.y)
-
-    # Update box position and size
-    box.style.left = f"{min_x}px"
-    box.style.top = f"{min_y}px"
-    box.style.width = f"{width}px"
-    box.style.height = f"{height}px"
+    box.style.left = f"{min(start_point.x, current_point.x)}px"
+    box.style.top = f"{min(start_point.y, current_point.y)}px"
+    box.style.width = f"{abs(current_point.x - start_point.x)}px"
+    box.style.height = f"{abs(current_point.y - start_point.y)}px"
 
 
-def on_map_mouseup(e):
-    """Handle mouseup for box selection - select BAs in box."""
-    if not state.box_select_mode or not state.box_start:
+def on_box_drag_mousemove(event):
+    """Resize the box while the button is held, wherever the pointer is."""
+    if not state.box_select_mode or state.box_start is None:
         return
+    if not (getattr(event, "buttons", 1) & 1):
+        # The button was released outside the window, so no mouseup arrived.
+        cancel_box_selection()
+        return
+    _update_selection_box(state.map.mouseEventToContainerPoint(event))
 
-    # Remove visual box
-    box = document.getElementById("selectionBox")
-    if box:
-        box.remove()
 
-    # Create bounds from start and end points
-    end_latlng = e.latlng
-    bounds = L.latLngBounds(state.box_start, end_latlng)
+def on_box_drag_mouseup(event):
+    """Finish the box selection, including when released outside the map."""
+    if not state.box_select_mode or state.box_start is None:
+        return
+    finish_box_selection(
+        state.map.mouseEventToLatLng(event),
+        state.map.mouseEventToContainerPoint(event),
+    )
 
-    # Find all BAs whose centroid is within bounds
+
+def finish_box_selection(end_latlng, end_point):
+    """Add every BA whose centroid lies in the dragged box to the selection."""
+    start_latlng = state.box_start
+    start_point = state.map.latLngToContainerPoint(start_latlng)
+    cancel_box_selection()
+
+    dragged = (
+        abs(end_point.x - start_point.x) > BOX_CLICK_TOLERANCE_PX
+        or abs(end_point.y - start_point.y) > BOX_CLICK_TOLERANCE_PX
+    )
+    if not dragged:
+        # A plain click: leave it to the BA click handler.
+        return
+    # A drag that starts and ends on the same BA also fires a click on it.
+    state.suppress_box_click = True
+
+    bounds = L.latLngBounds(start_latlng, end_latlng)
     selected_count = 0
     for ba_id, (lat, lng) in state.ba_centroids.items():
-        point = L.latLng(lat, lng)
-        if bounds.contains(point):
-            # Add to selection if not already selected
-            if ba_id not in state.selected_bas:
-                state.selected_bas.add(ba_id)
-                layer = state.ba_layers.get(ba_id)
-                if layer:
-                    outline_color = get_outline_color(ba_id)
-                    layer.setStyle(
-                        to_js(
-                            {
-                                "fillColor": "#2196F3",
-                                "fillOpacity": 0.6,
-                                "color": outline_color,
-                                "weight": 3,
-                            }
-                        )
-                    )
-                selected_count += 1
+        if ba_id in state.selected_bas or not bounds.contains(L.latLng(lat, lng)):
+            continue
+        state.selected_bas.add(ba_id)
+        layer = state.ba_layers.get(ba_id)
+        if layer:
+            layer.setStyle(
+                to_js(
+                    {
+                        "fillColor": "#2196F3",
+                        "fillOpacity": 0.6,
+                        "color": get_outline_color(ba_id),
+                        "weight": 3,
+                    }
+                )
+            )
+        selected_count += 1
 
-    state.box_start = None
     update_selected_display()
-
     if selected_count > 0:
         set_status(f"Added {selected_count} BAs to selection.", "info")
+
+
+_BOX_DRAG_PROXIES = {
+    "mousemove": create_proxy(on_box_drag_mousemove),
+    "mouseup": create_proxy(on_box_drag_mouseup),
+}
 
 
 def on_copy_yaml(event):
@@ -9232,11 +9272,7 @@ def generate_data_settings():
         "RESOURCE_GROUPS": [
             # Region-specific folder for new-build wind/solar resource groups,
             # included in the export ZIP next to settings/.
-            (
-                "path/to/z90/new/resource/groups"
-                if z90 and not state.resource_group_files
-                else _get_resource_group_name()
-            ),
+            _get_resource_group_name(),
             # Sample path to the existing resource groups (Zenodo deposit) —
             # replace with your local folder.
             EXISTING_RESOURCE_GROUPS_SAMPLE_PATH,
@@ -9417,20 +9453,21 @@ async def _fetch_csv_df(url, **kwargs):
     return pd.read_csv(StringIO(text), **kwargs)
 
 
-async def _ensure_network_data_cache():
-    """Fetch and cache network data files (nodes, edges, topology) on first call.
+async def _ensure_network_data_cache(zone_set):
+    """Fetch and cache one zone set's network data files (nodes, edges, topology).
 
-    Subsequent calls return immediately without re-fetching.  The cache lives in
-    ``state.network_data_cache`` as a ``(nodes_df, edges_df, topo_df)`` tuple.
+    Returns the ``(nodes_df, edges_df, topo_df)`` tuple. Each zone set is fetched
+    once and kept in ``state.network_data_cache`` keyed by zone set.
     """
-    if state.network_data_cache is not None:
-        return
-    nodes_df = await _fetch_csv_df(
-        "./data/network_data/nodes.csv", dtype={"msa_id": str}
-    )
-    edges_df = await _fetch_parquet_df("./data/network_data/edges.parquet")
-    topo_df = await _fetch_csv_df("./data/network_data/topology_base.csv")
-    state.network_data_cache = (nodes_df, edges_df, topo_df)
+    cached = state.network_data_cache.get(zone_set)
+    if cached is not None:
+        return cached
+    base = f"./data/network_data/{zone_set}"
+    nodes_df = await _fetch_csv_df(f"{base}/nodes.csv", dtype={"msa_id": str})
+    edges_df = await _fetch_parquet_df(f"{base}/edges.parquet")
+    topo_df = await _fetch_csv_df(f"{base}/topology_base.csv")
+    state.network_data_cache[zone_set] = (nodes_df, edges_df, topo_df)
+    return state.network_data_cache[zone_set]
 
 
 async def _run_network_cost_calculation():
@@ -9440,13 +9477,12 @@ async def _run_network_cost_calculation():
     via ``set_status`` but does not override a previous clustering success message.
     """
     aggregations = state.region_aggregations
-    if state.zone_set != "z134" or not aggregations:
+    if not aggregations:
         return
     try:
-        await _ensure_network_data_cache()
+        nodes_df, edges_df, topo_df = await _ensure_network_data_cache(state.zone_set)
         if state.region_aggregations is not aggregations:
             return
-        nodes_df, edges_df, topo_df = state.network_data_cache
         settings = {
             "model_regions": list(aggregations),
             "region_aggregations": aggregations,
@@ -9584,9 +9620,20 @@ async def _load_pyodide_package(name: str) -> bool:
     return False
 
 
-async def load_fast_interconnection_data():
-    if state.fast_interconnection_data is not None:
+async def load_fast_interconnection_data(zone_set=None):
+    """Load one zone set's fast-interconnection tables into state.
+
+    Only one zone set is cached at a time because the candidate table is large.
+    """
+    zone_set = zone_set or state.zone_set
+    if (
+        state.fast_interconnection_data is not None
+        and state.fast_interconnection_zone_set == zone_set
+    ):
         return
+    # Free the other zone set's tables before loading these.
+    state.fast_interconnection_data = None
+    state.fast_interconnection_zone_set = None
 
     set_resource_group_status("Loading resource group data...", "info")
     parquet_ready = False
@@ -9618,7 +9665,7 @@ async def load_fast_interconnection_data():
             "error",
         )
         raise Exception(f"Parquet engine not available ({details})")
-    base = "./fast_interconnection/data"
+    base = f"./fast_interconnection/data/{zone_set}"
     data = {}
 
     # Define all files to load with their keys
@@ -9658,6 +9705,7 @@ async def load_fast_interconnection_data():
                 raise
 
     state.fast_interconnection_data = data
+    state.fast_interconnection_zone_set = zone_set
 
 
 def _get_resource_group_name():
@@ -9697,20 +9745,13 @@ def _update_resource_group_list():
 
 
 async def _generate_resource_groups():
-    if state.zone_set == "z90":
-        set_resource_group_status(
-            "Built-in resource group generation is available for z134. "
-            "Upload z90 LCOE files in Renewables.",
-            "info",
-        )
-        return
     aggregations = state.region_aggregations
     try:
         if not aggregations:
             set_resource_group_status("Run region clustering first (Step 1).", "error")
             return
 
-        await load_fast_interconnection_data()
+        await load_fast_interconnection_data(state.zone_set)
         if state.region_aggregations is not aggregations:
             return
 
@@ -10464,8 +10505,12 @@ def _restore_workflow_state(manifest, settings_yamls=None, resource_group_files=
         if isinstance(policy_states, dict)
         else policy_states
     )
-    state.esr_rps_techs = set(state_payload.get("esr_rps_techs") or [])
-    state.esr_ces_techs = set(state_payload.get("esr_ces_techs") or [])
+    state.esr_rps_techs = migrate_legacy_tech_keys(
+        state_payload.get("esr_rps_techs"), state.new_resources
+    )
+    state.esr_ces_techs = migrate_legacy_tech_keys(
+        state_payload.get("esr_ces_techs"), state.new_resources
+    )
     state.renewables_clusters = None
     state.renewables_clusters_info = None
     state.renewables_region_capacity_mw = {}
@@ -10659,8 +10704,7 @@ def on_download_all_settings(event):
         if state.zone_set == "z90":
             data_sources += (
                 "\n## Inputs for ReEDS z90\n\n"
-                "Supply z90 network costs and matching renewable resource groups and profiles "
-                "at the paths in data.yml. The combined existing hydro groups cover both zone sets. "
+                "The combined existing hydro groups cover both zone sets. "
                 "Existing wind and solar groups in the upstream bundle cover z134.\n"
             )
         zipf.writestr(DATA_SOURCES_FILENAME, data_sources)
@@ -11296,9 +11340,8 @@ async def main():
         )
 
         # Map events for box selection
+        # Box drags are then tracked page-wide; see _set_box_drag_listeners.
         state.map.on("mousedown", create_proxy(on_map_mousedown))
-        state.map.on("mousemove", create_proxy(on_map_mousemove))
-        state.map.on("mouseup", create_proxy(on_map_mouseup))
 
         # Start in box select mode (disable map dragging)
         state.map.dragging.disable()

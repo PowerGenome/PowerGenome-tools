@@ -13,7 +13,7 @@ Usage as a module:
 
     Or using the file-based convenience wrapper:
     from calc_network import calculate_network
-    result_df = calculate_network(data_dir="data/network_data", settings=settings_dict)
+    result_df = calculate_network(data_dir="data/network_data/z134", settings=settings_dict)
 """
 
 import math
@@ -202,8 +202,71 @@ def _get_major_msas(
     return major_by_region, msa_pop
 
 
+def _msa_graph(edge_subset: pd.DataFrame) -> nx.Graph:
+    """Build an MSA-level graph keeping the cheapest substation link per MSA pair.
+
+    Each graph edge stores cost/dist/loss plus the substation and model region at
+    each end, keyed by MSA id.  Used as a fallback when the cheapest connection
+    between two major MSAs needs to pass through other MSAs.
+    """
+    graph = nx.Graph()
+    if edge_subset.empty:
+        return graph
+    links = edge_subset[edge_subset["u"] != edge_subset["v"]].sort_values("cost")
+    links = links.drop_duplicates(subset=["u", "v"])
+    for row in links.itertuples(index=False):
+        u, v = str(row.u), str(row.v)
+        cost = float(row.cost)
+        if graph.has_edge(u, v) and graph[u][v]["cost"] <= cost:
+            continue
+        graph.add_edge(
+            u,
+            v,
+            cost=cost,
+            dist=float(row.dist),
+            loss=float(row.line_loss_frac),
+            subs={u: int(row.start_id), v: int(row.dest_id)},
+            regions={u: row.region_u, v: row.region_v},
+        )
+    return graph
+
+
+def _path_metrics(graph: nx.Graph, path: list) -> dict:
+    """Return summed cost/dist and compounded loss along an MSA-level path."""
+    segs = list(zip(path[:-1], path[1:]))
+    return {
+        "cost": sum(graph[u][v]["cost"] for u, v in segs),
+        "dist": sum(graph[u][v]["dist"] for u, v in segs),
+        "loss": 1.0 - math.prod(1.0 - graph[u][v]["loss"] for u, v in segs),
+    }
+
+
+class _EdgesByRegionPair:
+    """Edges grouped once by ``(region_u, region_v)``.
+
+    Scanning the full edge table for every region pair is slow on the full
+    network, so lookups go through this index instead.
+    """
+
+    def __init__(self, edges: pd.DataFrame):
+        self._empty = edges.iloc[0:0]
+        self._groups = {
+            key: group
+            for key, group in edges.groupby(
+                ["region_u", "region_v"], sort=False, observed=True
+            )
+        }
+
+    def between(self, keys: list[tuple[str, str]]) -> pd.DataFrame:
+        """Edges for the given ``(region_u, region_v)`` keys, in their original order."""
+        parts = [self._groups[key] for key in keys if key in self._groups]
+        if not parts:
+            return self._empty
+        return parts[0] if len(parts) == 1 else pd.concat(parts).sort_index()
+
+
 def _compute_intraregional_adders(
-    edges: pd.DataFrame,
+    edge_index: _EdgesByRegionPair,
     major_by_region: dict[str, set],
     msa_pop: pd.Series,
 ) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
@@ -222,13 +285,12 @@ def _compute_intraregional_adders(
         if len(major_msas) < 2:
             continue
 
-        region_edges = edges[
-            (edges["region_u"] == region)
-            & (edges["region_v"] == region)
-            & edges["u"].isin(major_msas)
-            & edges["v"].isin(major_msas)
-            & (edges["u"] != edges["v"])
-        ].copy()
+        within = edge_index.between([(region, region)])
+        region_edges = within[
+            within["u"].isin(major_msas)
+            & within["v"].isin(major_msas)
+            & (within["u"] != within["v"])
+        ]
 
         if region_edges.empty:
             continue
@@ -324,9 +386,57 @@ def _compute_intraregional_adders(
     return cost_adder, loss_adder, dist_adder
 
 
+def _interregional_fallback(
+    edge_index: _EdgesByRegionPair,
+    start_region: str,
+    dest_region: str,
+    start_major: set,
+    dest_major: set,
+) -> dict | None:
+    """Cheapest multi-hop link between two regions' major MSAs.
+
+    Used when no single edge joins a major MSA in *start_region* to one in
+    *dest_region* (for example when both regions are wide and their large metros
+    are far from the shared border).  The path may pass through any MSA in the two
+    regions.  Cost and distance are summed along the path and losses compounded;
+    ``start_id``/``dest_id`` are the substations of the hop that crosses from
+    *start_region* into *dest_region*.
+    """
+    pair_edges = edge_index.between(
+        [
+            (a, b)
+            for a in (start_region, dest_region)
+            for b in (start_region, dest_region)
+        ],
+    )
+    graph = _msa_graph(pair_edges)
+    sources = [m for m in start_major if m in graph]
+    targets = {m for m in dest_major if m in graph}
+    if not sources or not targets:
+        return None
+    dist, paths = nx.multi_source_dijkstra(graph, sources, weight="cost")
+    reachable = [t for t in targets if t in dist]
+    if not reachable:
+        return None
+    path = paths[min(reachable, key=lambda t: dist[t])]
+
+    crossing = None
+    for u, v in zip(path[:-1], path[1:]):
+        data = graph[u][v]
+        if data["regions"][u] == start_region and data["regions"][v] == dest_region:
+            crossing = (data["subs"][u], data["subs"][v])
+    if crossing is None:
+        return None
+    return {
+        "start_id": crossing[0],
+        "dest_id": crossing[1],
+        **_path_metrics(graph, path),
+    }
+
+
 def _assemble_interregional_rows(
     topology: pd.DataFrame,
-    edges: pd.DataFrame,
+    edge_index: _EdgesByRegionPair,
     major_by_region: dict[str, set],
     cost_adder: dict[str, float],
     loss_adder: dict[str, float],
@@ -345,35 +455,41 @@ def _assemble_interregional_rows(
         if not start_major or not dest_major:
             continue
 
-        candidates = edges[
-            (
-                (edges["region_u"] == start_region)
-                & (edges["region_v"] == dest_region)
-                & edges["u"].isin(start_major)
-                & edges["v"].isin(dest_major)
-            )
+        between = edge_index.between(
+            [(start_region, dest_region), (dest_region, start_region)]
+        )
+        forward = between["region_u"] == start_region
+        candidates = between[
+            (forward & between["u"].isin(start_major) & between["v"].isin(dest_major))
             | (
-                (edges["region_u"] == dest_region)
-                & (edges["region_v"] == start_region)
-                & edges["u"].isin(dest_major)
-                & edges["v"].isin(start_major)
+                ~forward
+                & between["u"].isin(dest_major)
+                & between["v"].isin(start_major)
             )
         ]
 
         if candidates.empty:
-            continue
-
-        best = candidates.loc[candidates["cost"].idxmin()]
-
-        # Normalise direction so start_region/dest_region match the topology row
-        if best["region_u"] == start_region:
-            s_id, d_id = int(best["start_id"]), int(best["dest_id"])
+            fallback = _interregional_fallback(
+                edge_index, start_region, dest_region, start_major, dest_major
+            )
+            if fallback is None:
+                continue
+            s_id, d_id = fallback["start_id"], fallback["dest_id"]
+            cost_inter = fallback["cost"]
+            loss_inter = fallback["loss"]
+            dist_inter = fallback["dist"]
         else:
-            s_id, d_id = int(best["dest_id"]), int(best["start_id"])
+            best = candidates.loc[candidates["cost"].idxmin()]
 
-        cost_inter = float(best["cost"])
-        loss_inter = float(best["line_loss_frac"])
-        dist_inter = float(best["dist"])
+            # Normalise direction so start_region/dest_region match the topology row
+            if best["region_u"] == start_region:
+                s_id, d_id = int(best["start_id"]), int(best["dest_id"])
+            else:
+                s_id, d_id = int(best["dest_id"]), int(best["start_id"])
+
+            cost_inter = float(best["cost"])
+            loss_inter = float(best["line_loss_frac"])
+            dist_inter = float(best["dist"])
 
         sc = cost_adder.get(start_region, 0.0)
         dc = cost_adder.get(dest_region, 0.0)
@@ -447,14 +563,17 @@ def calculate_network_from_frames(
     pd.DataFrame
         One row per directed region pair with cost, loss, and distance columns.
     """
+    # A missing or non-finite cost would break the shortest-path searches.
+    edges = edges[pd.to_numeric(edges["cost"], errors="coerce").between(0, math.inf)]
     nodes, edges, topology = apply_region_mapping(nodes, edges, topology_base, settings)
     topology = _finalize_topology(topology, edges, settings)
     major_by_region, msa_pop = _get_major_msas(nodes, pop_threshold)
+    edge_index = _EdgesByRegionPair(edges)
     cost_adder, loss_adder, dist_adder = _compute_intraregional_adders(
-        edges, major_by_region, msa_pop
+        edge_index, major_by_region, msa_pop
     )
     inter_rows = _assemble_interregional_rows(
-        topology, edges, major_by_region, cost_adder, loss_adder, dist_adder
+        topology, edge_index, major_by_region, cost_adder, loss_adder, dist_adder
     )
 
     result = pd.DataFrame(inter_rows)
