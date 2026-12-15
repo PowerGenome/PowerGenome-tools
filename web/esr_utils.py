@@ -43,7 +43,7 @@ def split_bas_by_trading_zones(bas, hierarchy_df, rectable_df):
 
     # Build BA to state mapping
     ba_to_state = {}
-    for ba in bas:
+    for ba in sorted(bas, key=str):
         row = hierarchy_df[hierarchy_df["ba"] == ba]
         if not row.empty:
             ba_to_state[ba] = str(row.iloc[0]["st"]).lower()
@@ -53,7 +53,9 @@ def split_bas_by_trading_zones(bas, hierarchy_df, rectable_df):
     if len(states) <= 1:
         return [set(bas)]
 
-    states_list = list(states)
+    # Sorted so trading-zone order (and the "_tz" group names derived from it)
+    # does not depend on per-process string hashing.
+    states_list = sorted(states)
 
     # Build a graph of direct trading relationships between states
     trading_graph = {s: set() for s in states_list}
@@ -70,7 +72,7 @@ def split_bas_by_trading_zones(bas, hierarchy_df, rectable_df):
     def dfs(state, zone):
         visited.add(state)
         zone.add(state)
-        for neighbor in trading_graph[state]:
+        for neighbor in sorted(trading_graph[state]):
             if neighbor not in visited:
                 dfs(neighbor, zone)
 
