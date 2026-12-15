@@ -396,9 +396,9 @@ DATA_SOURCES = [
             "or 2015). Point RESOURCE_GROUP_PROFILES at the folder containing "
             "these profile files."
         ),
-        "url": "https://zenodo.org/records/22235855",
-        "doi": "10.5281/zenodo.22235855",
-        "record_id": "22235855",
+        "url": "https://zenodo.org/records/25256813",
+        "doi": "10.5281/zenodo.25256813",
+        "record_id": "25256813",
         "target_folder": "resource_profiles",
         "settings_keys": ["RESOURCE_GROUP_PROFILES"],
         "files": [

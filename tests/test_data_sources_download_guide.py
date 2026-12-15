@@ -294,7 +294,7 @@ class TestDataSourcesConfig:
         } == {
             "core": "https://zenodo.org/records/25256662",
             "resource_groups": "https://zenodo.org/records/25256713",
-            "profiles": "https://zenodo.org/records/22235855",
+            "profiles": "https://zenodo.org/records/25256813",
         }
 
     def test_record_id_matches_zenodo_url(self, cluster_app):
@@ -737,7 +737,7 @@ class TestRenderDataSourcesHtml:
         for url in (
             "https://zenodo.org/records/25256662",
             "https://zenodo.org/records/25256713",
-            "https://zenodo.org/records/22235855",
+            "https://zenodo.org/records/25256813",
         ):
             assert url in html
 
