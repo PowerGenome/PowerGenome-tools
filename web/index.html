@@ -1780,8 +1780,8 @@
                     <div class="section">
                         <label for="baseZoneSet">Base Zones</label>
                         <select id="baseZoneSet" aria-describedby="baseZoneHint" disabled>
-                            <option value="z134">ReEDS z134 (134 zones, full workflow)</option>
-                            <option value="z90">ReEDS z90 (90 zones)</option>
+                            <option value="z90" selected>ReEDS z90 (90 zones)</option>
+                            <option value="z134">ReEDS z134 (134 zones)</option>
                         </select>
                         <div id="baseZoneHint" style="font-size: 11px; color: #666; margin-top: 4px;">
                             Changing base zones clears region selections and results.
@@ -1869,11 +1869,9 @@
                         <select id="groupingColumn">
                             <option value="transgrp">Transmission Group (transgrp)</option>
                             <option value="transreg">Transmission Region (transreg)</option>
-                            <option value="nercr-latest" selected>NERC - latest (nercr-latest)</option>
-                            <option value="nercr">NERC</option>
+                            <option value="nercr" selected>NERC (nercr)</option>
                             <option value="interconnect">Interconnect (interconnect)</option>
                             <option value="st">State (st)</option>
-                            <option value="cendiv">Census Division (cendiv)</option>
                         </select>
                     </div>
 

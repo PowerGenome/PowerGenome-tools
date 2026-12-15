@@ -17,6 +17,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import networkx as nx
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
@@ -124,6 +125,8 @@ def app(cluster_app_module):
     """Return the module but reset critical state between tests."""
     # Reset state
     cluster_app_module.state = cluster_app_module.AppState()
+    # These tests use z134 region IDs; the app now starts on z90.
+    cluster_app_module.state.zone_set = "z134"
     # Reset mocks using the stored references
     cluster_app_module._test_mocks["fetch"].reset_mock()
     cluster_app_module._test_mocks["document"].reset_mock()
@@ -563,14 +566,22 @@ async def test_reeds_zone_inputs_support_demand_weighted_clustering(
     zone_requests = [url for url in requested if "/region_sets/" in url]
     assert len(zone_requests) == 6
     assert all(f"/{zone_set}/" in url for url in zone_requests)
-    if zone_set == "z134":
-        assert hierarchy[["cendiv", "nercr-latest"]].notna().all().all()
-        assert {"p19", "p20"} in (
-            set(pair)
-            for pair in transmission[["region_from", "region_to"]].itertuples(
-                index=False, name=None
-            )
-        )
+    expected_columns = pd.read_csv(
+        data_dir / "region_sets" / zone_set / "hierarchy.csv", nrows=0
+    ).columns
+    assert set(hierarchy.columns) == set(expected_columns)
+    # With the dummy links, every grouping region is one connected network.
+    # z134's links join p80 and p104 to PJM_East, so PJM_West stays split.
+    known_splits = {("z134", "transgrp", "PJM_West")}
+    edges = list(zip(transmission["region_from"], transmission["region_to"]))
+    for column in ("nercr", "transreg", "transgrp"):
+        for group, members in hierarchy.groupby(column)["ba"]:
+            if (zone_set, column, group) in known_splits:
+                continue
+            graph = nx.Graph()
+            graph.add_nodes_from(members)
+            graph.add_edges_from((a, b) for a, b in edges if a in graph and b in graph)
+            assert nx.is_connected(graph), f"{zone_set} {column}={group} is split"
     assert len(geojson["features"]) == zone_count
     assert set(plants["region"]) == set(hierarchy["ba"])
     assert len(plants) == plants["plant_id"].nunique()
@@ -803,3 +814,7 @@ def test_click_after_box_drag_does_not_toggle(box_app, monkeypatch):
     doc.listeners["mouseup"](_mouse(300, 100, buttons=0))
     app.on_feature_click(MagicMock())
     toggle.assert_called_once()
+
+
+def test_app_starts_on_z90_base_zones(cluster_app_module):
+    assert cluster_app_module.AppState().zone_set == "z90"

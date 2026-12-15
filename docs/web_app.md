@@ -63,10 +63,10 @@ The Regions step allows you to define model regions using two different approach
 
 | Base zones | Available workflow |
 | --- | --- |
-| **ReEDS z134** (default) | Full settings wizard using the 134-zone county footprints |
-| **ReEDS z90** | Full settings wizard using the 90-zone county footprints |
+| **ReEDS z90** (default) | Full settings wizard using the 90-zone county footprints |
+| **ReEDS z134** | Full settings wizard using the 134-zone county footprints |
 
-Both ReEDS options load their own county-based boundaries, hierarchy, transmission links, 2050 annual demand weights, plant assignments, and population weights. The transmission and demand inputs come from the same PowerGenome-data build. The hierarchy selector offers the categories available for the selected zone set. z134 also includes Census Division and NERC - latest.
+Both ReEDS options load their own county-based boundaries, hierarchy, transmission links, 2050 annual demand weights, plant assignments, and population weights. The transmission and demand inputs come from the same PowerGenome-data build. The grouping options come from each zone set's ReEDS hierarchy file, so both zone sets offer the same categories. A few placeholder links in `web/data/dummy_transmission_capacity.csv` join zones that the ReEDS transmission data leaves cut off from the rest of their group: in z90, IL_PJM–MI_PJM, MI_PJM–IN_PJM and MO_SE–TN. They are used only for clustering and the map.
 
 Switching zone sets clears the current selections and region definitions. **Copy** or **Download YAML** first to keep your work. Generated region YAML includes `zone_set` and preserves the original ReEDS IDs, including IDs such as `WA_W`. To reopen it, choose the matching zone set and paste it into the Manual editor.
 
@@ -142,7 +142,7 @@ The Regions step offers two modes for defining model regions:
 
 ### Automatic Clustering
 
-Automatic clustering uses transmission capacity between BAs to create aggregated regions. BAs are first clustered within their selected grouping (for example, **NERC - latest**), then groups are merged to reach the target number of regions.
+Automatic clustering uses transmission capacity between BAs to create aggregated regions. BAs are first clustered within their selected grouping (for example, **NERC**), then groups are merged to reach the target number of regions.
 
 #### How to Use Region Clustering
 
@@ -154,7 +154,7 @@ Automatic clustering uses transmission capacity between BAs to create aggregated
 6. **Export**: Copy or download the YAML output to use in PowerGenome.
 
 !!! tip
-    The clustering uses transmission capacity between BAs to create aggregated regions. BAs are first clustered within their selected grouping (for example, **NERC - latest**), then groups are merged to reach the target number of regions. The selected grouping affects the clustering results, so experiment with different options to see what works best for your case!
+    The clustering uses transmission capacity between BAs to create aggregated regions. BAs are first clustered within their selected grouping (for example, **NERC**), then groups are merged to reach the target number of regions. The selected grouping affects the clustering results, so experiment with different options to see what works best for your case!
 
 ### Manual Definition
 
@@ -362,15 +362,13 @@ The **Grouping Column** determines how BAs are initially partitioned before clus
 
 | Option | Groups | Details | Strengths | Weaknesses | Best For |
 | -------- | -------- | --------- | ----------- | ----------- | ---------- |
-| **NERC - latest** (`nercr-latest`, Default) | NERC regions | Uses the latest NERC regional definitions in the hierarchy data | Current NERC boundaries; suitable default for new analyses | Results may differ from older studies that used previous definitions | New analyses and current planning studies |
-| **NERC** (`nercr`) | NERC regions | Uses legacy NERC regional definitions in the hierarchy data | Supports comparisons with older studies | Not the current default | Reproducing older analyses |
+| **NERC** (`nercr`, default) | 15 | NERC regions from the ReEDS hierarchy file | Current NERC boundaries; suitable default for new analyses | Results may differ from older studies that used previous NERC definitions | New analyses and current planning studies |
 | **Transmission Group** | 18 | ~7 BAs per group (median 6) | More balanced regions; aligns with ISOs/RTOs; better convergence | None significant | Most general analyses; grid-operational alignment |
 | **Transmission Region** | 11 | ~12 BAs per group (median 11) | Still grid-aligned; moderate flexibility | Large NorthernGrid group in WECC can lead to unbalanced regions in national studies | Broader transmission boundaries |
 | **Interconnect** | 3 | ~45 BAs per group (median 35) | None noted | Highly imbalanced regions; misses operational detail | Rarely used |
-| **Census Division** | 9 | ~15 BAs per group (median 17) | Regional policy rollups | Doesn't reflect grid ops; splits transmission clusters | High-level regional summaries |
 | **State** | 48 | ~3 BAs per group (median 2) | Aligns to state policy boundaries | Doesn't reflect grid ops; splits transmission clusters | State-level policy analysis |
 
-**Recommendation**: Use **NERC - latest** (default) for new analyses. Use **NERC** when reproducing results based on the previous NERC definitions; use **Transmission Group** or **Transmission Region** when ISO/RTO-aligned boundaries are more appropriate.
+**Recommendation**: Use **NERC** (default) for new analyses; use **Transmission Group** or **Transmission Region** when ISO/RTO-aligned boundaries are more appropriate.
 
 ### Choosing a Clustering Algorithm and Target
 
@@ -410,14 +408,14 @@ Once you've selected a grouping column, you need to decide how many regions you 
 
 **For a new analysis**:
 
-1. Start with **NERC - latest** grouping.
+1. Start with **NERC** grouping.
 2. Enable **Auto-Optimize** with a reasonable range (e.g., 15–40 regions).
 3. Try switching to a fixed number of regions. Select **Spectral** or **Louvain** algorithm.
 4. Review the resulting regions and modularity score. Experiment with different ranges to see how modularity changes.
 
 **For balanced, fixed-region models**:
 
-1. Use **NERC - latest** grouping.
+1. Use **NERC** grouping.
 2. Set a **Fixed Target** (e.g., 20 regions).
 3. Select **Spectral**, **Louvain**, or **Hierarchical Clustering (Average Linkage)** to explore how region clustering varies.
 
