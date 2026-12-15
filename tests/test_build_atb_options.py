@@ -732,11 +732,9 @@ def test_cli_source_selection_downloads_only_requested_inputs_and_persists_index
             contents, suffix = csv.read_bytes(), ".csv"
         else:
             assert download_cost, "Local parquet invocation downloaded costs"
-            assert parsed.hostname == "media.githubusercontent.com"
+            assert parsed.hostname == "raw.githubusercontent.com"
             if cost_source == "github":
-                assert parsed.path == (
-                    "/media/fixture-owner/costs/v2/inputs/costs.parquet"
-                )
+                assert parsed.path == ("/fixture-owner/costs/v2/inputs/costs.parquet")
             else:
                 assert parsed.path.endswith("/data/technology_costs_atb.parquet")
             contents, suffix = parquet.read_bytes(), ".parquet"
@@ -770,3 +768,59 @@ def test_cli_source_selection_downloads_only_requested_inputs_and_persists_index
         7.25 if cost_source == "local" and heat_source == "default" else 6.122
     )
     assert result.loc[0, "heat_rate"] == pytest.approx(expected_heat, rel=1e-12)
+
+
+LFS_POINTER = (
+    b"version https://git-lfs.github.com/spec/v1\n"
+    b"oid sha256:0000000000000000000000000000000000000000000000000000000000000000\n"
+    b"size 123\n"
+)
+
+
+def _fake_fetch(tmp_path, responses, calls):
+    def fetch(url):
+        calls.append(url)
+        target = tmp_path / f"fetch-{len(calls)}"
+        target.write_bytes(responses[url])
+        return target
+
+    return fetch
+
+
+def test_download_uses_raw_bytes_when_file_is_not_in_lfs(tmp_path, monkeypatch):
+    raw = "https://raw.githubusercontent.com/o/r/main/data/costs.parquet"
+    calls = []
+    monkeypatch.setattr(
+        _mod, "_fetch_to_temp", _fake_fetch(tmp_path, {raw: b"PAR1data"}, calls)
+    )
+
+    path = _mod.download_to_temp(raw)
+
+    assert calls == [raw]
+    assert path.read_bytes() == b"PAR1data"
+
+
+def test_download_retries_media_cdn_when_raw_returns_lfs_pointer(tmp_path, monkeypatch):
+    raw = "https://raw.githubusercontent.com/o/r/main/data/costs.parquet"
+    media = "https://media.githubusercontent.com/media/o/r/main/data/costs.parquet"
+    calls = []
+    monkeypatch.setattr(
+        _mod,
+        "_fetch_to_temp",
+        _fake_fetch(tmp_path, {raw: LFS_POINTER, media: b"PAR1data"}, calls),
+    )
+
+    path = _mod.download_to_temp(raw)
+
+    assert calls == [raw, media]
+    assert path.read_bytes() == b"PAR1data"
+
+
+def test_download_raises_on_lfs_pointer_from_non_github_url(tmp_path, monkeypatch):
+    url = "https://example.com/costs.parquet"
+    monkeypatch.setattr(
+        _mod, "_fetch_to_temp", _fake_fetch(tmp_path, {url: LFS_POINTER}, [])
+    )
+
+    with pytest.raises(RuntimeError, match="LFS pointer"):
+        _mod.download_to_temp(url)
