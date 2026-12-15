@@ -40,7 +40,9 @@ hierarchy = pd.read_csv(f"{data_dir}/hierarchy.csv")
 transmission = pd.concat(
     [
         pd.read_csv(f"{data_dir}/transmission_capacity_reeds.csv"),
-        pd.read_csv(f"{data_dir}/dummy_transmission_capacity.csv"),
+        pd.read_csv(f"{data_dir}/dummy_transmission_capacity.csv")
+        .query("zone_set == 'z134'")
+        .drop(columns="zone_set"),
     ],
     ignore_index=True,
 )

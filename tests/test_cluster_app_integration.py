@@ -17,6 +17,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import networkx as nx
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
@@ -569,13 +570,18 @@ async def test_reeds_zone_inputs_support_demand_weighted_clustering(
         data_dir / "region_sets" / zone_set / "hierarchy.csv", nrows=0
     ).columns
     assert set(hierarchy.columns) == set(expected_columns)
-    if zone_set == "z134":
-        assert {"p19", "p20"} in (
-            set(pair)
-            for pair in transmission[["region_from", "region_to"]].itertuples(
-                index=False, name=None
-            )
-        )
+    # With the dummy links, every grouping region is one connected network.
+    # z134's links join p80 and p104 to PJM_East, so PJM_West stays split.
+    known_splits = {("z134", "transgrp", "PJM_West")}
+    edges = list(zip(transmission["region_from"], transmission["region_to"]))
+    for column in ("nercr", "transreg", "transgrp"):
+        for group, members in hierarchy.groupby(column)["ba"]:
+            if (zone_set, column, group) in known_splits:
+                continue
+            graph = nx.Graph()
+            graph.add_nodes_from(members)
+            graph.add_edges_from((a, b) for a, b in edges if a in graph and b in graph)
+            assert nx.is_connected(graph), f"{zone_set} {column}={group} is split"
     assert len(geojson["features"]) == zone_count
     assert set(plants["region"]) == set(hierarchy["ba"])
     assert len(plants) == plants["plant_id"].nunique()

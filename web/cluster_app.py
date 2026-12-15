@@ -1264,26 +1264,24 @@ async def load_reeds_region_inputs(zone_set):
         or not endpoints <= regions
     ):
         raise ValueError(f"{zone_set} zone IDs do not agree across the region inputs")
-    if zone_set == "z134":
-        # Keep the additional connectivity links for z134.
-        links = await _fetch_csv_df("./data/dummy_transmission_capacity.csv")
-        existing_pairs = {
-            frozenset(pair)
-            for pair in transmission[["region_from", "region_to"]].itertuples(
-                index=False, name=None
-            )
-        }
-        supplemental = [
-            left in regions
-            and right in regions
-            and frozenset((left, right)) not in existing_pairs
-            for left, right in links[["region_from", "region_to"]].itertuples(
-                index=False, name=None
-            )
-        ]
-        transmission = pd.concat(
-            [transmission, links.loc[supplemental]], ignore_index=True
+    # Dummy links join zones that ReEDS leaves cut off from the rest of their group.
+    links = await _fetch_csv_df("./data/dummy_transmission_capacity.csv")
+    links = links.loc[links["zone_set"] == zone_set].drop(columns="zone_set")
+    existing_pairs = {
+        frozenset(pair)
+        for pair in transmission[["region_from", "region_to"]].itertuples(
+            index=False, name=None
         )
+    }
+    supplemental = [
+        left in regions
+        and right in regions
+        and frozenset((left, right)) not in existing_pairs
+        for left, right in links[["region_from", "region_to"]].itertuples(
+            index=False, name=None
+        )
+    ]
+    transmission = pd.concat([transmission, links.loc[supplemental]], ignore_index=True)
     if (
         plants.empty
         or plants["plant_id"].isna().any()

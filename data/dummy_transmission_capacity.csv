@@ -1,5 +1,8 @@
-region_from,region_to,firm_ttc_mw,notes
-p19,p20,35,
-p80,p112,2500,
-p104,p112,2500,
-p8,p12,500
+zone_set,region_from,region_to,firm_ttc_mw,notes
+z134,p19,p20,35,
+z134,p80,p112,2500,
+z134,p104,p112,2500,
+z134,p8,p12,500,
+z90,IL_PJM,MI_PJM,2500,Connects PJM_West zones separated by IN_MISO counties
+z90,MI_PJM,IN_PJM,2500,Connects PJM_West zones separated by IN_MISO counties
+z90,MO_SE,TN,500,Connects MO_SE to the other SERC_C/SERTP zones; MS_SE already links to TN

@@ -66,7 +66,7 @@ The Regions step allows you to define model regions using two different approach
 | **ReEDS z90** (default) | Full settings wizard using the 90-zone county footprints |
 | **ReEDS z134** | Full settings wizard using the 134-zone county footprints |
 
-Both ReEDS options load their own county-based boundaries, hierarchy, transmission links, 2050 annual demand weights, plant assignments, and population weights. The transmission and demand inputs come from the same PowerGenome-data build. The grouping options come from each zone set's ReEDS hierarchy file, so both zone sets offer the same categories.
+Both ReEDS options load their own county-based boundaries, hierarchy, transmission links, 2050 annual demand weights, plant assignments, and population weights. The transmission and demand inputs come from the same PowerGenome-data build. The grouping options come from each zone set's ReEDS hierarchy file, so both zone sets offer the same categories. A few placeholder links in `web/data/dummy_transmission_capacity.csv` join zones that the ReEDS transmission data leaves cut off from the rest of their group: in z90, IL_PJM–MI_PJM, MI_PJM–IN_PJM and MO_SE–TN. They are used only for clustering and the map.
 
 Switching zone sets clears the current selections and region definitions. **Copy** or **Download YAML** first to keep your work. Generated region YAML includes `zone_set` and preserves the original ReEDS IDs, including IDs such as `WA_W`. To reopen it, choose the matching zone set and paste it into the Manual editor.
 
