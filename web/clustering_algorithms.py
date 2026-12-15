@@ -10,6 +10,43 @@ import numpy as np
 from esr_utils import can_states_trade, split_bas_by_trading_zones
 
 
+def _sort_key(item):
+    """Stable sort key for BA ids, group names and cluster ids of mixed type."""
+    return (type(item).__name__, str(item))
+
+
+def _sorted_nodes(nodes):
+    """Return *nodes* in a deterministic order.
+
+    Python randomizes string hashes per process (PYTHONHASHSEED), so iterating
+    a set of BA names gives a different order on each page load under Pyodide.
+    Every clustering step that depends on node order must use this instead.
+    """
+    return sorted(nodes, key=_sort_key)
+
+
+def _canonical_graph(graph):
+    """Copy *graph* with nodes and edges inserted in sorted order.
+
+    networkx iterates nodes and edges in insertion order, and subgraph views
+    built from a set iterate in that set's (hash-dependent) order. Spectral
+    embeddings, k-means initialization, Louvain node shuffling and tie-breaking
+    in agglomerative merging all depend on that order, so normalize it first.
+    """
+    canonical = nx.Graph()
+    canonical.add_nodes_from(
+        (node, graph.nodes[node]) for node in _sorted_nodes(graph.nodes())
+    )
+    edges = []
+    for u, v, data in graph.edges(data=True):
+        if _sort_key(v) < _sort_key(u):
+            u, v = v, u
+        edges.append((u, v, data))
+    edges.sort(key=lambda e: (_sort_key(e[0]), _sort_key(e[1])))
+    canonical.add_edges_from(edges)
+    return canonical
+
+
 def standardize_features(matrix):
     """Standardize columns to zero mean, unit variance."""
     means = np.nanmean(matrix, axis=0)
@@ -159,6 +196,8 @@ def build_transmission_graph(
             (no demand weighting).
     """
     G = nx.Graph()
+    # Insert nodes in sorted order so node order never depends on set iteration.
+    G.add_nodes_from(_sorted_nodes(valid_bas))
 
     # Pre-compute demand boost factors if requested
     boost = {}
@@ -187,11 +226,6 @@ def build_transmission_graph(
             G[region_from][region_to]["weight"] += capacity
         else:
             G.add_edge(region_from, region_to, weight=capacity)
-
-    # Add isolated nodes for BAs with no connections
-    for ba in valid_bas:
-        if ba not in G:
-            G.add_node(ba)
 
     return G
 
@@ -229,7 +263,7 @@ def connect_disconnected_group_components(graph, groups):
         return
 
     for _, bas in groups.items():
-        group_nodes = [ba for ba in bas if ba in graph]
+        group_nodes = [ba for ba in _sorted_nodes(bas) if ba in graph]
         if len(group_nodes) < 2:
             continue
 
@@ -241,7 +275,10 @@ def connect_disconnected_group_components(graph, groups):
         ]
         base_floor = min(group_weights) if group_weights else 1.0
 
-        components = [sorted(list(c)) for c in nx.connected_components(subgraph)]
+        components = sorted(
+            (_sorted_nodes(c) for c in nx.connected_components(subgraph)),
+            key=lambda comp: _sort_key(comp[0]),
+        )
 
         if len(components) <= 1:
             continue
@@ -264,6 +301,7 @@ def agglomerative_cluster(graph, n_clusters, linkage="sum"):
     - 'average': Merge based on average edge weight (sum / (size_a * size_b)).
     - 'max': Merge based on maximum single edge weight (single linkage).
     """
+    graph = _canonical_graph(graph)
     nodes = list(graph.nodes())
     n = len(nodes)
 
@@ -360,6 +398,7 @@ def spectral_cluster(graph, n_clusters):
     """
     Perform spectral clustering on the graph using Normalized Laplacian.
     """
+    graph = _canonical_graph(graph)
     nodes = list(graph.nodes())
     n = len(nodes)
     if n <= n_clusters:
@@ -422,6 +461,8 @@ def louvain_cluster(graph):
     if graph.number_of_nodes() == 0:
         return {}
 
+    graph = _canonical_graph(graph)
+
     if graph.number_of_edges() == 0:
         # No edges - each node is its own community
         return {i: {node} for i, node in enumerate(graph.nodes())}
@@ -432,7 +473,9 @@ def louvain_cluster(graph):
             graph, weight="weight", resolution=1.0, seed=42
         )
 
-        # Convert to our format: dict of label -> set of nodes
+        # Convert to our format: dict of label -> set of nodes, ordered by
+        # each community's first member so labels are stable.
+        communities = sorted(communities, key=lambda c: _sort_key(_sorted_nodes(c)[0]))
         return {i: set(community) for i, community in enumerate(communities)}
     except Exception:
         # Fallback: each node is its own cluster
