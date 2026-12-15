@@ -55,6 +55,7 @@ from clustering_algorithms import (
 from esr_utils import (
     ESRGenerationError,
     aggregate_policy_for_region,
+    apply_tech_groups,
     build_esr_zones,
     build_state_to_interconnect_map,
     build_state_trading_zones,
@@ -8080,6 +8081,29 @@ def on_compute_renewables_clusters(event):
     asyncio.create_task(_compute_renewables_clusters())
 
 
+def _existing_tech_grouping():
+    """Return (group_technologies, tech_groups) as written to resources.yml."""
+    cluster_settings = state.plant_cluster_settings or {}
+    group_tech = bool(cluster_settings.get("group_technologies", True))
+    tech_groups = cluster_settings.get("tech_groups")
+    if not isinstance(tech_groups, dict):
+        tech_groups = {
+            "Biomass": [
+                "Wood/Wood Waste Biomass",
+                "Landfill Gas",
+                "Municipal Solid Waste",
+                "Other Waste Biomass",
+            ],
+            "Other_peaker": [
+                "Natural Gas Internal Combustion Engine",
+                "Other Natural Gas",
+                "Other Gases",
+                "Petroleum Liquids",
+            ],
+        }
+    return group_tech, tech_groups
+
+
 def generate_resources_settings():
     region_aggs = _get_region_aggregations_or_raise()
 
@@ -8099,23 +8123,7 @@ def generate_resources_settings():
             "Batteries": 1,
         }
 
-    group_tech = bool(cluster_settings.get("group_technologies", True))
-    tech_groups = cluster_settings.get("tech_groups")
-    if not isinstance(tech_groups, dict):
-        tech_groups = {
-            "Biomass": [
-                "Wood/Wood Waste Biomass",
-                "Landfill Gas",
-                "Municipal Solid Waste",
-                "Other Waste Biomass",
-            ],
-            "Other_peaker": [
-                "Natural Gas Internal Combustion Engine",
-                "Other Natural Gas",
-                "Other Gases",
-                "Petroleum Liquids",
-            ],
-        }
+    group_tech, tech_groups = _existing_tech_grouping()
 
     alt_num_clusters = cluster_settings.get("alt_num_clusters")
     if not isinstance(alt_num_clusters, dict) or not alt_num_clusters:
@@ -9064,6 +9072,9 @@ def generate_resource_tags_settings():
                 if st_val and ic:
                     state_to_interconnects_global.setdefault(st_val, set()).add(ic)
 
+        group_tech, tech_groups = _existing_tech_grouping()
+        groups = tech_groups if group_tech else None
+
         for esr_name in state.esr_map.keys():
             esr_type = state.esr_type_map.get(esr_name)
             if not esr_type:
@@ -9080,8 +9091,11 @@ def generate_resource_tags_settings():
             if not policy_states:
                 continue
 
-            # Build tech map for this ESR
-            tech_map = {tech: 1 for tech in sorted(qualified_techs)}
+            # Build tech map for this ESR. Grouped existing plants are named by
+            # their group in PowerGenome, so use the group name as the key.
+            tech_map = {
+                tech: 1 for tech in sorted(apply_tech_groups(qualified_techs, groups))
+            }
 
             # Check each region to see if its generators can satisfy this ESR's policies
             for region_name, region_bas in state.region_aggregations.items():

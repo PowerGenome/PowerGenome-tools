@@ -10,6 +10,7 @@ _esr_utils = importlib.util.module_from_spec(_spec)
 assert _spec.loader is not None  # For type checkers; loader is required
 _spec.loader.exec_module(_esr_utils)
 
+apply_tech_groups = _esr_utils.apply_tech_groups
 get_qualified_technologies = _esr_utils.get_qualified_technologies
 migrate_legacy_tech_keys = _esr_utils.migrate_legacy_tech_keys
 new_resource_tag_key = _esr_utils.new_resource_tag_key
@@ -104,3 +105,56 @@ def test_migrate_legacy_tech_keys_rewrites_only_new_build_keys():
         "UtilityPV_Class1",
     }
     assert migrate_legacy_tech_keys(None, new_resources) == set()
+
+
+def test_apply_tech_groups_uses_group_names_for_grouped_plants():
+    tech_groups = {
+        "Biomass": ["Wood/Wood Waste Biomass", "Other Waste Biomass", "Landfill Gas"],
+        "Other_peaker": ["Petroleum Liquids"],
+    }
+    qualified = {
+        "Wood/Wood Waste Biomass",
+        "Other Waste Biomass",
+        "Geothermal",
+        "LandbasedWind_Class3",
+    }
+
+    keys = apply_tech_groups(qualified, tech_groups)
+
+    assert keys == {"Biomass", "Geothermal", "LandbasedWind_Class3"}
+    # PowerGenome renames grouped plants to the group, so the key must match it.
+    assert powergenome_tag_matches("Biomass", "Biomass")
+    assert not powergenome_tag_matches("Wood/Wood Waste Biomass", "Biomass")
+
+
+def test_apply_tech_groups_without_grouping_keeps_names():
+    qualified = {"Wood/Wood Waste Biomass", "Geothermal"}
+    assert apply_tech_groups(qualified, None) == qualified
+    assert apply_tech_groups(qualified, {}) == qualified
+
+
+def test_allowed_techs_file_qualifies_run_of_river_hydro():
+    allowed = pd.read_csv(
+        os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "web",
+            "data",
+            "state_policies",
+            "allowed_techs.csv",
+        )
+    )
+    plants = pd.DataFrame(
+        {
+            "technology": [
+                "Run of River Hydroelectric",
+                "Conventional Hydroelectric",
+                "Hydroelectric Pumped Storage",
+            ]
+        }
+    )
+    rps, ces = get_qualified_technologies(plants, [], allowed)
+
+    expected = {"Run of River Hydroelectric", "Conventional Hydroelectric"}
+    assert rps == expected
+    assert ces == expected

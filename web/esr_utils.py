@@ -370,6 +370,24 @@ def migrate_legacy_tech_keys(techs, new_resources):
     return {legacy.get(tech, tech) for tech in techs or []}
 
 
+def apply_tech_groups(techs, tech_groups):
+    """Replace grouped existing-plant technologies with their group name.
+
+    When ``group_technologies`` is on, PowerGenome renames each existing plant
+    whose technology is listed in ``tech_groups`` to the group name, so tag keys
+    must use that name. A group qualifies when any of its members qualifies.
+
+    ``tech_groups`` maps group name -> member technologies; pass None or an empty
+    dict when grouping is off.
+    """
+    member_to_group = {
+        str(member): str(group)
+        for group, members in (tech_groups or {}).items()
+        for member in members or []
+    }
+    return {member_to_group.get(str(tech), str(tech)) for tech in techs or []}
+
+
 def get_qualified_technologies(plants_df, new_resources, allowed_techs_df):
     """Determine which technologies qualify for RPS and CES policies.
 
