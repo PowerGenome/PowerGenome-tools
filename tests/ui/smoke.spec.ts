@@ -78,14 +78,17 @@ test.describe('Smoke Tests', () => {
         const total = page.locator('#totalCount');
         const yaml = page.locator('#yamlOut');
 
-        await expect(baseZones).toHaveValue('z134');
+        await expect(baseZones).toHaveValue('z90');
         await expect(baseZones.locator('option')).toHaveCount(2);
         await page.locator('#selectAllBtn').click();
-        await expect(page.locator('#selectedCount')).toHaveText('134');
+        await expect(page.locator('#selectedCount')).toHaveText('90');
+        await baseZones.selectOption('z134');
+        await expect(total).toHaveText('134');
+        await expect(baseZones).toBeEnabled();
+        await expect(page.locator('#selectedCount')).toHaveText('0');
         await baseZones.selectOption('z90');
         await expect(total).toHaveText('90');
         await expect(baseZones).toBeEnabled();
-        await expect(page.locator('#selectedCount')).toHaveText('0');
         await expect(page.locator('#nextToModelSetup')).toBeVisible();
 
         await page.locator('#manualModeBtn').click();

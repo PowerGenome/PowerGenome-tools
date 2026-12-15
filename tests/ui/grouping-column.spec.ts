@@ -5,6 +5,7 @@
  *  - Default selected option changed from "transgrp" to "nercr-latest"
  *  - New option: "NERC - latest (nercr-latest)"
  *  - Renamed option: "NERC" (was "NERC Region (nercr)")
+ *  - The default z90 base zones lack nercr-latest, so they start on "nercr"
  */
 
 import { test, expect } from '@playwright/test';
@@ -19,9 +20,10 @@ test.describe('Grouping Column selector', () => {
     // Default selected value
     // ------------------------------------------------------------------
 
-    test('nercr-latest is selected by default', async () => {
+    test('nercr is selected by default for the default z90 base zones', async () => {
         const selectedValue = await groupingSelect().inputValue();
-        expect(selectedValue).toBe('nercr-latest');
+        expect(selectedValue).toBe('nercr');
+        await expect(groupingSelect().locator('option[value="nercr-latest"]')).toBeDisabled();
     });
 
     test('transgrp is NOT selected by default', async () => {
@@ -64,7 +66,15 @@ test.describe('Grouping Column selector', () => {
         await expect(groupingSelect()).toHaveValue('nercr');
     });
 
+    test('z134 base zones select nercr-latest by default', async () => {
+        const page = suite.getPage();
+        await page.getByLabel('Base Zones', { exact: true }).selectOption('z134');
+        await expect(page.locator('#totalCount')).toHaveText('134');
+        await expect(groupingSelect()).toHaveValue('nercr-latest');
+    });
+
     test('can switch grouping back to nercr-latest without error', async () => {
+        await groupingSelect().selectOption('nercr');
         await groupingSelect().selectOption('nercr-latest');
         await expect(groupingSelect()).toHaveValue('nercr-latest');
     });

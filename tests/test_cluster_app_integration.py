@@ -124,6 +124,8 @@ def app(cluster_app_module):
     """Return the module but reset critical state between tests."""
     # Reset state
     cluster_app_module.state = cluster_app_module.AppState()
+    # These tests use z134 region IDs; the app now starts on z90.
+    cluster_app_module.state.zone_set = "z134"
     # Reset mocks using the stored references
     cluster_app_module._test_mocks["fetch"].reset_mock()
     cluster_app_module._test_mocks["document"].reset_mock()
@@ -803,3 +805,7 @@ def test_click_after_box_drag_does_not_toggle(box_app, monkeypatch):
     doc.listeners["mouseup"](_mouse(300, 100, buttons=0))
     app.on_feature_click(MagicMock())
     toggle.assert_called_once()
+
+
+def test_app_starts_on_z90_base_zones(cluster_app_module):
+    assert cluster_app_module.AppState().zone_set == "z90"

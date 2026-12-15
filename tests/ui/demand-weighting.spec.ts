@@ -2,6 +2,12 @@ import { test, expect, Page } from '@playwright/test';
 import { goToWizardStep } from './page-objects/app-startup';
 import { createSharedAppSuite } from './fixtures/shared-app';
 
+// The app starts on z90; these clustering checks use z134 IDs and groups.
+async function useZ134BaseZones(page: import('@playwright/test').Page) {
+    await page.getByLabel('Base Zones', { exact: true }).selectOption('z134');
+    await expect(page.locator('#totalCount')).toHaveText('134', { timeout: 30000 });
+}
+
 type RegionAggregations = Record<string, string[]>;
 
 function parseRegionAggregations(yamlText: string): RegionAggregations {
@@ -156,6 +162,7 @@ test.describe('Demand Weighting Dropdown (Step 1)', () => {
         test.setTimeout(270000);
 
         const page = suite.getPage();
+        await useZ134BaseZones(page);
         const dropdown = page.locator('#demandWeightMethod');
         const autoOptimize = page.locator('#autoOptimize');
 
@@ -205,6 +212,7 @@ test.describe('Demand-weighted clustering regressions', () => {
         test.setTimeout(180000);
 
         const page = suite.getPage();
+        await useZ134BaseZones(page);
         const transgrpByBa = await readTransgrpByBa(page);
         expect(transgrpByBa.p8).toBe('NorthernGrid_South');
 

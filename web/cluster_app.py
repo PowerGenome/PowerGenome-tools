@@ -160,7 +160,7 @@ class AppState:
         self.map = None
         self.geojson_layer = None
         self.geojson_data = None
-        self.zone_set = "z134"
+        self.zone_set = "z90"
         self.hierarchy_df = None
         self.transmission_df = None
         self.plants_df = None  # generator-level data
@@ -1321,6 +1321,22 @@ def apply_region_inputs(inputs):
     set_region_map(geojson)
 
 
+def configure_zone_set_controls(zone_set):
+    """Match the grouping options and region-count limits to the active zone set."""
+    grouping = document.getElementById("groupingColumn")
+    for index in range(grouping.options.length):
+        option = grouping.options.item(index)
+        option.disabled = option.value not in state.hierarchy_df.columns
+    grouping.value = "nercr-latest" if zone_set == "z134" else "nercr"
+    zone_count = len(state.all_bas)
+    for field_id in ("targetRegions", "minRegions", "maxRegions"):
+        field = document.getElementById(field_id)
+        field.max = str(zone_count)
+        if field.valueAsNumber > zone_count:
+            field.value = str(zone_count)
+    return zone_count
+
+
 async def switch_zone_set(select, zone_set):
     """Activate matching inputs together and invalidate the previous aggregation."""
     if zone_set == state.zone_set or select.disabled:
@@ -1346,17 +1362,7 @@ async def switch_zone_set(select, zone_set):
 
         # Apply the same geography to display, grouping controls, and line overlays.
         apply_region_inputs(inputs)
-        grouping = document.getElementById("groupingColumn")
-        for index in range(grouping.options.length):
-            option = grouping.options.item(index)
-            option.disabled = option.value not in state.hierarchy_df.columns
-        grouping.value = "nercr-latest" if zone_set == "z134" else "nercr"
-        zone_count = len(state.all_bas)
-        for field_id in ("targetRegions", "minRegions", "maxRegions"):
-            field = document.getElementById(field_id)
-            field.max = str(zone_count)
-            if field.valueAsNumber > zone_count:
-                field.value = str(zone_count)
+        zone_count = configure_zone_set_controls(zone_set)
         update_no_cluster_options()
         update_selected_display()
         update_transmission_lines()
@@ -11138,11 +11144,12 @@ async def main():
         # Load fuel scenarios for Settings tab (optional)
         await load_fuel_prices()
 
-        # Initialize the map with the default z134 inputs.
-        update_loading_text("Loading ReEDS z134 base zones...")
+        # Initialize the map with the default base zones.
+        update_loading_text(f"Loading ReEDS {state.zone_set} base zones...")
         inputs = await load_reeds_region_inputs(state.zone_set)
         init_map()
         apply_region_inputs(inputs)
+        configure_zone_set_controls(state.zone_set)
         zone_select = document.getElementById("baseZoneSet")
         zone_select.value = state.zone_set
         zone_select.addEventListener("change", create_proxy(on_zone_set_change))

@@ -789,6 +789,8 @@ def cluster_app_module():
 def app(cluster_app_module):
     """Return cluster_app module with a fresh AppState for each test."""
     cluster_app_module.state = cluster_app_module.AppState()
+    # These tests use z134 region IDs; the app now starts on z90.
+    cluster_app_module.state.zone_set = "z134"
     return cluster_app_module
 
 

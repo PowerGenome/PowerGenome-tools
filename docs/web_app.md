@@ -63,8 +63,8 @@ The Regions step allows you to define model regions using two different approach
 
 | Base zones | Available workflow |
 | --- | --- |
-| **ReEDS z134** (default) | Full settings wizard using the 134-zone county footprints |
-| **ReEDS z90** | Full settings wizard using the 90-zone county footprints |
+| **ReEDS z90** (default) | Full settings wizard using the 90-zone county footprints |
+| **ReEDS z134** | Full settings wizard using the 134-zone county footprints |
 
 Both ReEDS options load their own county-based boundaries, hierarchy, transmission links, 2050 annual demand weights, plant assignments, and population weights. The transmission and demand inputs come from the same PowerGenome-data build. The hierarchy selector offers the categories available for the selected zone set. z134 also includes Census Division and NERC - latest.
 
@@ -362,8 +362,8 @@ The **Grouping Column** determines how BAs are initially partitioned before clus
 
 | Option | Groups | Details | Strengths | Weaknesses | Best For |
 | -------- | -------- | --------- | ----------- | ----------- | ---------- |
-| **NERC - latest** (`nercr-latest`, Default) | NERC regions | Uses the latest NERC regional definitions in the hierarchy data | Current NERC boundaries; suitable default for new analyses | Results may differ from older studies that used previous definitions | New analyses and current planning studies |
-| **NERC** (`nercr`) | NERC regions | Uses legacy NERC regional definitions in the hierarchy data | Supports comparisons with older studies | Not the current default | Reproducing older analyses |
+| **NERC - latest** (`nercr-latest`, z134 default) | NERC regions | Uses the latest NERC regional definitions in the hierarchy data | Current NERC boundaries; suitable default for new analyses | Results may differ from older studies that used previous definitions | New analyses and current planning studies |
+| **NERC** (`nercr`, z90 default) | NERC regions | Uses legacy NERC regional definitions in the hierarchy data | Supports comparisons with older studies | Not the latest NERC definitions | Reproducing older analyses |
 | **Transmission Group** | 18 | ~7 BAs per group (median 6) | More balanced regions; aligns with ISOs/RTOs; better convergence | None significant | Most general analyses; grid-operational alignment |
 | **Transmission Region** | 11 | ~12 BAs per group (median 11) | Still grid-aligned; moderate flexibility | Large NorthernGrid group in WECC can lead to unbalanced regions in national studies | Broader transmission boundaries |
 | **Interconnect** | 3 | ~45 BAs per group (median 35) | None noted | Highly imbalanced regions; misses operational detail | Rarely used |

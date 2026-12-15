@@ -95,6 +95,8 @@ def cluster_app():
         sys.modules["cluster_app"] = module
         assert spec.loader is not None
         spec.loader.exec_module(module)
+        # The fixtures in this module use z134 region IDs; the app now starts on z90.
+        module.state.zone_set = "z134"
 
         yield module
     finally:
