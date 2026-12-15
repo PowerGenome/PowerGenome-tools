@@ -4471,3 +4471,66 @@ class TestESRInterconnectGuard:
         finally:
             for attr, val in saved.items():
                 setattr(cluster_app.state, attr, val)
+
+
+class TestESRTechGroupKeys:
+    """ESR keys for grouped existing plants use the group name PowerGenome assigns."""
+
+    _STATE_ATTRS = TestESRInterconnectGuard._STATE_ATTRS + ("plant_cluster_settings",)
+
+    @pytest.fixture()
+    def app(self, cluster_app):
+        saved = {
+            attr: getattr(cluster_app.state, attr, None) for attr in self._STATE_ATTRS
+        }
+        try:
+            cluster_app.state.hierarchy_df = pd.DataFrame(
+                {"ba": ["p46"], "st": ["WI"], "interconnect": ["Eastern"]}
+            )
+            cluster_app.state.rectable_df = pd.DataFrame({"WI": [1]}, index=["WI"])
+            cluster_app.state.region_aggregations = {"eastern2": ["p46"]}
+            cluster_app.state.esr_map = {"ESR_1": {}}
+            cluster_app.state.esr_type_map = {"ESR_1": "RPS"}
+            cluster_app.state.esr_policy_states = {"ESR_1": {"wi"}}
+            cluster_app.state.esr_rps_techs = {
+                "Wood/Wood Waste Biomass",
+                "Other Waste Biomass",
+                "Geothermal",
+            }
+            cluster_app.state.esr_ces_techs = set()
+            cluster_app.state.modified_new_resources = {}
+            cluster_app.state.new_resources = []
+            yield cluster_app
+        finally:
+            for attr, val in saved.items():
+                setattr(cluster_app.state, attr, val)
+
+    def _esr_keys(self, app):
+        result = yaml.safe_load(app.generate_resource_tags_settings())
+        return set(result["regional_tag_values"]["eastern2"]["ESR_1"])
+
+    def test_grouped_plants_use_group_name(self, app):
+        app.state.plant_cluster_settings = {
+            "group_technologies": True,
+            "tech_groups": {
+                "Biomass": ["Wood/Wood Waste Biomass", "Other Waste Biomass"]
+            },
+        }
+        assert self._esr_keys(app) == {"Biomass", "Geothermal"}
+
+    def test_default_groups_apply_before_plant_clustering(self, app):
+        app.state.plant_cluster_settings = None
+        assert self._esr_keys(app) == {"Biomass", "Geothermal"}
+
+    def test_grouping_off_keeps_plant_technologies(self, app):
+        app.state.plant_cluster_settings = {
+            "group_technologies": False,
+            "tech_groups": {
+                "Biomass": ["Wood/Wood Waste Biomass", "Other Waste Biomass"]
+            },
+        }
+        assert self._esr_keys(app) == {
+            "Wood/Wood Waste Biomass",
+            "Other Waste Biomass",
+            "Geothermal",
+        }
