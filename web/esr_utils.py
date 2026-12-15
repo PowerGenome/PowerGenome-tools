@@ -338,8 +338,65 @@ def build_esr_zones(region_aggregations, hierarchy_df, rectable_df):
     return state_zones, state_to_zone
 
 
+def new_resource_tag_key(technology, tech_detail=""):
+    """Return the ``regional_tag_values`` key for a new-build resource.
+
+    PowerGenome names new-build resources ``{technology}_{tech_detail}_{cost_case}_``
+    and ``add_model_tags`` matches tag keys by removing ``_`` from both the key and
+    the resource name, then running a case-insensitive substring search. Joining
+    with ``_`` keeps the key a substring of the resource name after that step; a
+    space would not.
+    """
+    technology = str(technology).strip()
+    tech_detail = "" if tech_detail is None else str(tech_detail).strip()
+    return f"{technology}_{tech_detail}" if tech_detail else technology
+
+
+def migrate_legacy_tech_keys(techs, new_resources):
+    """Rewrite space-joined new-build keys saved by older versions of the app.
+
+    ``new_resources`` holds dicts with ``technology`` and ``tech_detail``. Keys
+    that do not belong to a new-build resource (such as existing-plant
+    technologies) are left unchanged.
+    """
+    legacy = {}
+    for res in new_resources or []:
+        if not isinstance(res, dict):
+            continue
+        technology = str(res.get("technology", "")).strip()
+        tech_detail = str(res.get("tech_detail") or "").strip()
+        if technology and tech_detail:
+            legacy[f"{technology} {tech_detail}"] = new_resource_tag_key(
+                technology, tech_detail
+            )
+    return {legacy.get(tech, tech) for tech in techs or []}
+
+
+def apply_tech_groups(techs, tech_groups):
+    """Replace grouped existing-plant technologies with their group name.
+
+    When ``group_technologies`` is on, PowerGenome renames each existing plant
+    whose technology is listed in ``tech_groups`` to the group name, so tag keys
+    must use that name. A group qualifies when any of its members qualifies.
+
+    ``tech_groups`` maps group name -> member technologies; pass None or an empty
+    dict when grouping is off.
+    """
+    member_to_group = {
+        str(member): str(group)
+        for group, members in (tech_groups or {}).items()
+        for member in members or []
+    }
+    return {member_to_group.get(str(tech), str(tech)) for tech in techs or []}
+
+
 def get_qualified_technologies(plants_df, new_resources, allowed_techs_df):
-    """Determine which technologies qualify for RPS and CES policies."""
+    """Determine which technologies qualify for RPS and CES policies.
+
+    Returns two sets of ``regional_tag_values`` keys. Existing-plant keys are the
+    plant ``technology`` values; new-build keys come from
+    :func:`new_resource_tag_key`.
+    """
     rps_keywords = allowed_techs_df["RPS"].dropna().str.lower().tolist()
     ces_keywords = allowed_techs_df["CES"].dropna().str.lower().tolist()
 
@@ -349,11 +406,8 @@ def get_qualified_technologies(plants_df, new_resources, allowed_techs_df):
     if new_resources:
         for res in new_resources:
             if isinstance(res, (list, tuple)) and len(res) > 0:
-                # Combine technology and tech_detail for matching (e.g., "NaturalGas | CCS")
-                tech_name = str(res[0])
-                tech_detail = str(res[1]) if len(res) > 1 else ""
-                combined = f"{tech_name} {tech_detail}".strip()
-                all_techs.add(combined)
+                tech_detail = res[1] if len(res) > 1 else ""
+                all_techs.add(new_resource_tag_key(res[0], tech_detail))
 
     rps_qualified = set()
     ces_qualified = set()
