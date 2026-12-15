@@ -657,7 +657,7 @@ def validate_against_case(
 def main():
     """Run fast assignment on a test case."""
     base_path = Path(__file__).parent.parent
-    data_path = base_path / "fast_interconnection" / "data"
+    data_path = base_path / "fast_interconnection" / "data" / "z134"
 
     # Load pre-computed tables
     print("Loading pre-computed tables...")

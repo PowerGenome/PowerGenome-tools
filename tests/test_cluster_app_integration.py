@@ -138,51 +138,21 @@ def app(cluster_app_module):
 @pytest.mark.asyncio
 async def test_load_data_success(app):
     """Test successful data loading with mocked fetch."""
-    # Define mock CSV content
-    hierarchy_csv = "ba,st,nercr,transgrp,transreg,interconnect,country\nISONE,MA,NPCC,New England,Northeast,Eastern,USA"
-    transmission_csv = "region_from,region_to,firm_ttc_mw\nISONE,NY,1000"
-    plant_csv = "plant_id,capacity_mw,technology,region\n1,100,Nuclear,ISONE"
-    plant_map_csv = "plant_id,region\n1,ISONE"
-    demand_csv = "region,weather_year,annual_demand_mwh\nisone,2012,50000"
+    contents = {
+        "./data/reeds_generators_transformed.csv": (
+            "plant_id,capacity_mw,technology,region\n1,100,Nuclear,p1"
+        ),
+        "./data/state_policies/rectable.csv": ",wa\nwa,1",
+    }
 
-    # Setup fetch mock side effects
-    async def mock_fetch_side_effect(url):
-        mock_resp = MagicMock()
-        mock_resp.ok = True
-        if "hierarchy.csv" in url:
-            mock_resp.text.return_value = hierarchy_csv
-        elif "transmission_capacity_reeds.csv" in url:
-            mock_resp.text.return_value = transmission_csv
-        elif "reeds_generators_transformed.csv" in url:
-            mock_resp.text.return_value = plant_csv
-        elif "plant_region_map.csv" in url:
-            mock_resp.text.return_value = plant_map_csv
-        elif "reeds_annual_demand_2050.csv" in url:
-            mock_resp.text.return_value = demand_csv
-        else:
-            mock_resp.text.return_value = ""
-        mock_resp.text = AsyncMock(return_value=mock_resp.text.return_value)
-        return mock_resp
+    async def fetch_asset(url):
+        return MagicMock(ok=True, text=AsyncMock(return_value=contents[url]))
 
-    app._test_mocks["fetch"].side_effect = mock_fetch_side_effect
-
-    # Run load_data
+    app._test_mocks["fetch"].side_effect = fetch_asset
     await app.load_data()
 
-    # Verify state populated
-    assert app.state.hierarchy_df is not None
-    assert len(app.state.hierarchy_df) == 1
-    assert app.state.hierarchy_df.iloc[0]["ba"] == "ISONE"
-
-    assert app.state.transmission_df is not None
-    assert len(app.state.transmission_df) == 1
-
-    assert app.state.plants_df is not None
-    assert len(app.state.plants_df) == 1
-
-    assert app.state.reeds_annual_demand_df is not None
-    assert "isone" in app.state.reeds_annual_demand_avg
-    assert app.state.reeds_annual_demand_avg["isone"] == 50000
+    assert app.state.plants_df["plant_id"].tolist() == [1]
+    assert app.state.rectable_df.loc["wa", "wa"] == 1
 
 
 @pytest.mark.asyncio
@@ -200,7 +170,9 @@ async def test_load_data_failure(app):
     app._test_mocks["fetch"].side_effect = mock_fetch_failure
 
     # Should raise exception
-    with pytest.raises(Exception, match="Failed to load hierarchy.csv"):
+    with pytest.raises(
+        Exception, match="Failed to load CSV: ./data/reeds_generators_transformed.csv"
+    ):
         await app.load_data()
 
 
@@ -414,9 +386,11 @@ def _load_real_resource_groups_module():
     return module
 
 
-async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch):
+@pytest.mark.parametrize("zone_set", ["z134", "z90"])
+async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch, zone_set):
     """Generated LCOE parquet files record the network cost dollar year."""
     resource_groups = _load_real_resource_groups_module()
+    app.state.zone_set = zone_set
 
     assignments = pd.DataFrame(
         {
@@ -472,9 +446,8 @@ async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch):
         return element
 
     monkeypatch.setattr(app, "set_resource_group_status", record_status)
-    monkeypatch.setattr(
-        app, "load_fast_interconnection_data", AsyncMock(return_value=None)
-    )
+    load_data = AsyncMock(return_value=None)
+    monkeypatch.setattr(app, "load_fast_interconnection_data", load_data)
     monkeypatch.setattr(app, "fast_assign_cpas", AsyncMock(return_value=assignments))
     monkeypatch.setattr(app, "build_assigned_df", resource_groups.build_assigned_df)
     monkeypatch.setattr(
@@ -498,6 +471,7 @@ async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch):
         error_statuses = [entry for entry in statuses if entry[1] == "error"]
         assert not error_statuses, error_statuses
         assert refreshed, "renewables budget refresh should be scheduled"
+        load_data.assert_awaited_once_with(zone_set)
 
         # Guard against the import itself being dropped (the value is asserted
         # behaviorally below); this is not the dollar-basis behavior assertion.
@@ -523,3 +497,309 @@ async def test_generate_resource_groups_writes_dollar_year(app, monkeypatch):
         app.state.resource_group_files = {}
         app.state.resource_group_assignments = None
         app.state.fast_interconnection_data = None
+
+
+async def test_fast_interconnection_data_loads_selected_zone_set(app, monkeypatch):
+    """Tables come from the zone set's folder; switching zone sets reloads them."""
+    urls = []
+
+    async def fake_fetch(url, **kwargs):
+        urls.append(url)
+        return url
+
+    monkeypatch.setattr(app, "_fetch_parquet_df", fake_fetch)
+    monkeypatch.setattr(app, "_fetch_csv_df", fake_fetch)
+    monkeypatch.setattr(app, "set_resource_group_status", MagicMock())
+
+    await app.load_fast_interconnection_data("z90")
+    assert app.state.fast_interconnection_zone_set == "z90"
+    assert app.state.fast_interconnection_data["candidates"] == (
+        "./fast_interconnection/data/z90/cpa_metro_candidates.parquet"
+    )
+    first_load = len(urls)
+    assert all(url.startswith("./fast_interconnection/data/z90/") for url in urls)
+
+    await app.load_fast_interconnection_data("z90")
+    assert len(urls) == first_load
+
+    await app.load_fast_interconnection_data("z134")
+    assert app.state.fast_interconnection_zone_set == "z134"
+    assert all(
+        url.startswith("./fast_interconnection/data/z134/") for url in urls[first_load:]
+    )
+
+
+@pytest.mark.parametrize("zone_set", ["z134", "z90"])
+def test_fast_interconnection_regions_match_region_set(zone_set):
+    """Interconnection tables use the same base zone IDs as the region inputs."""
+    root = Path(__file__).resolve().parents[1]
+    zones = set(
+        pd.read_csv(root / "data" / "region_sets" / zone_set / "hierarchy.csv")["ba"]
+    )
+    tables = root / "web" / "fast_interconnection" / "data" / zone_set
+    metro_map = pd.read_parquet(tables / "metro_region_map.parquet")
+    sub_map = pd.read_parquet(tables / "substation_metro_region.parquet")
+
+    assert set(metro_map["base_region"]) == zones
+    assert set(sub_map["base_region"]) <= zones
+
+
+@pytest.mark.parametrize("zone_set, zone_count", [("z134", 134), ("z90", 90)])
+async def test_reeds_zone_inputs_support_demand_weighted_clustering(
+    app, zone_set, zone_count
+):
+    data_dir = Path(__file__).resolve().parents[1] / "data"
+    requested = []
+
+    async def fetch_asset(url):
+        requested.append(url)
+        path = data_dir / url.removeprefix("./data/")
+        return MagicMock(ok=True, text=AsyncMock(return_value=path.read_text()))
+
+    app._test_mocks["fetch"].side_effect = fetch_asset
+    geojson, hierarchy, transmission, demand, plants, population = (
+        await app.load_reeds_region_inputs(zone_set)
+    )
+    zone_requests = [url for url in requested if "/region_sets/" in url]
+    assert len(zone_requests) == 6
+    assert all(f"/{zone_set}/" in url for url in zone_requests)
+    if zone_set == "z134":
+        assert hierarchy[["cendiv", "nercr-latest"]].notna().all().all()
+        assert {"p19", "p20"} in (
+            set(pair)
+            for pair in transmission[["region_from", "region_to"]].itertuples(
+                index=False, name=None
+            )
+        )
+    assert len(geojson["features"]) == zone_count
+    assert set(plants["region"]) == set(hierarchy["ba"])
+    assert len(plants) == plants["plant_id"].nunique()
+    fleet = pd.read_csv(data_dir / "reeds_generators_transformed.csv")
+    assert set(fleet["plant_id"]) <= set(plants["plant_id"])
+    assert not fleet.duplicated(["plant_id", "generator_id"]).any()
+    assert len(population) == zone_count
+    assert (
+        population.groupby("st")["frac_of_state_pop"].sum().sub(1).abs().max() < 1e-10
+    )
+
+    sample = hierarchy["ba"].iloc[0]
+    sample_state = hierarchy["st"].iloc[0].lower()
+    other = hierarchy.loc[hierarchy["st"].str.lower() != sample_state].iloc[0]
+    weights = app.compute_state_demand_fractions(
+        [sample, other["ba"]], hierarchy, population
+    )
+    pop = population.set_index("region")["total_population"]
+    assert weights[sample_state] == pytest.approx(
+        pop[sample] / (pop[sample] + pop[other["ba"]])
+    )
+
+    app.state.zone_set = zone_set
+    app.state.hierarchy_df = hierarchy
+    app.state.transmission_df = transmission
+    app.state.reeds_annual_demand_avg = (
+        demand.groupby("region")["annual_demand_mwh"]
+        .mean()
+        .rename(index=str.lower)
+        .to_dict()
+    )
+    zones = set(hierarchy["ba"])
+    names, aggregations, error, _ = app.run_clustering(
+        zones, "nercr", 35, [], demand_weight_method="demand-sqrt"
+    )
+    assert error is None
+    assigned = [zone for members in aggregations.values() for zone in members]
+    assert len(assigned) == zone_count
+    assert set(assigned) == zones
+    exported = yaml.safe_load(app.generate_yaml(names, aggregations))
+    assert exported["zone_set"] == zone_set
+    assert exported["region_aggregations"] == aggregations
+    settings = yaml.safe_load(app.generate_data_settings())
+    zonal_tables = {
+        "plant_region_table": "plant_region_map.csv",
+        "demand_table": "reeds_load_transformed.parquet",
+        "transmission_constraints_table": "transmission_capacity_reeds.csv",
+        "fuel_price_table": "fuel_prices.parquet",
+        "regional_cost_factor_table": "regional_cost_multipliers.csv",
+        "distributed_capacity_table": "distributed_capacity.parquet",
+        "distributed_profile_table": "distributed_profiles.parquet",
+    }
+    for table, filename in zonal_tables.items():
+        assert settings[table] == {
+            "table_name": filename,
+            "filters": [["zone_set", "in", [zone_set]]],
+        }
+    assert settings["RESOURCE_GROUPS"][-1] == app.EXISTING_RESOURCE_GROUPS_SAMPLE_PATH
+    assert settings["RESOURCE_GROUPS"][0] == app._get_resource_group_name()
+    if zone_set == "z90":
+        assert settings["transmission_cost_table"] == "network_costs_z90.csv"
+
+
+async def test_failed_zone_switch_preserves_current_regions(app, monkeypatch):
+    old_aggregations = {"New England": ["p127"]}
+    app.state.region_aggregations = old_aggregations
+    app.state.selected_bas = {"p127"}
+    monkeypatch.setattr(
+        app,
+        "load_reeds_region_inputs",
+        AsyncMock(side_effect=ValueError("region inputs are inconsistent")),
+    )
+    select = MagicMock(value="z90", disabled=False)
+
+    await app.switch_zone_set(select, "z90")
+
+    assert app.state.zone_set == select.value == "z134"
+    assert app.state.region_aggregations is old_aggregations
+    assert app.state.selected_bas == {"p127"}
+    assert select.disabled is False
+
+
+# ---------------------------------------------------------------------------
+# Box selection
+# ---------------------------------------------------------------------------
+
+
+class _Point:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+
+
+class _LatLng:
+    def __init__(self, lat, lng):
+        self.lat, self.lng = lat, lng
+
+
+class _Bounds:
+    def __init__(self, a, b):
+        self.lat = sorted((a.lat, b.lat))
+        self.lng = sorted((a.lng, b.lng))
+
+    def contains(self, p):
+        return (
+            self.lat[0] <= p.lat <= self.lat[1] and self.lng[0] <= p.lng <= self.lng[1]
+        )
+
+
+class _FakeMap:
+    """Plate carrée map: 10 px per degree, origin at (50N, 130W)."""
+
+    def latLngToContainerPoint(self, ll):
+        return _Point((ll.lng + 130) * 10, (50 - ll.lat) * 10)
+
+    def mouseEventToContainerPoint(self, event):
+        return _Point(event.clientX, event.clientY)
+
+    def mouseEventToLatLng(self, event):
+        return _LatLng(50 - event.clientY / 10, event.clientX / 10 - 130)
+
+
+class _FakeDocument:
+    def __init__(self):
+        self.boxes = []
+        self.listeners = {}
+
+    def createElement(self, tag):
+        box = MagicMock()
+        box.style = MagicMock()
+        box.remove = MagicMock(side_effect=lambda: self.boxes.remove(box))
+        self.boxes.append(box)
+        return box
+
+    def querySelectorAll(self, selector):
+        assert selector == ".selection-box"
+        return list(self.boxes)
+
+    def getElementById(self, element_id):
+        if element_id == "selectionBox":
+            return self.boxes[0] if self.boxes else None
+        return MagicMock()
+
+    def addEventListener(self, name, handler):
+        self.listeners[name] = handler
+
+    def removeEventListener(self, name, handler):
+        if self.listeners.get(name) is handler:
+            del self.listeners[name]
+
+
+@pytest.fixture
+def box_app(app, monkeypatch):
+    fake_document = _FakeDocument()
+    monkeypatch.setattr(app, "document", fake_document)
+    monkeypatch.setattr(
+        app,
+        "L",
+        MagicMock(latLngBounds=_Bounds, latLng=_LatLng),
+    )
+    monkeypatch.setattr(app, "update_selected_display", MagicMock())
+    monkeypatch.setattr(app, "set_status", MagicMock())
+    app.state.map = _FakeMap()
+    app.state.box_select_mode = True
+    # West coast, middle, and east coast BAs
+    app.state.ba_centroids = {"W": (40, -120), "M": (40, -100), "E": (40, -75)}
+    app.state.ba_layers = {ba: MagicMock() for ba in app.state.ba_centroids}
+    return app, fake_document
+
+
+def _press(app, lat, lng):
+    app.on_map_mousedown(
+        MagicMock(latlng=_LatLng(lat, lng), originalEvent=MagicMock(button=0))
+    )
+
+
+def _mouse(x, y, buttons=1):
+    return MagicMock(clientX=x, clientY=y, buttons=buttons)
+
+
+def test_box_released_outside_map_still_selects(box_app):
+    """Releasing past the map edge finishes the box instead of leaving it stuck."""
+    app, doc = box_app
+    _press(app, 48, -125)
+    assert set(doc.listeners) == {"mousemove", "mouseup"}
+
+    doc.listeners["mousemove"](_mouse(400, 150))
+    doc.listeners["mouseup"](_mouse(400, 150, buttons=0))  # 90W: west of "E"
+
+    assert app.state.selected_bas == {"W", "M"}
+    assert app.state.box_start is None
+    assert doc.boxes == []
+    assert doc.listeners == {}
+
+
+def test_box_drag_cancelled_when_button_released_outside_window(box_app):
+    """A move with no button held means the release was missed: drop the box."""
+    app, doc = box_app
+    _press(app, 48, -125)
+
+    doc.listeners["mousemove"](_mouse(900, 150, buttons=0))
+
+    assert app.state.selected_bas == set()
+    assert app.state.box_start is None
+    assert doc.boxes == []
+    assert doc.listeners == {}
+
+
+def test_new_box_removes_stale_boxes(box_app):
+    """Starting a drag clears boxes left on the map by an earlier drag."""
+    app, doc = box_app
+    doc.createElement("div")  # stale box from an earlier interrupted drag
+    _press(app, 48, -125)
+    assert len(doc.boxes) == 1
+
+
+def test_click_after_box_drag_does_not_toggle(box_app, monkeypatch):
+    """The click that ends a drag on one BA does not undo the box selection."""
+    app, doc = box_app
+    toggle = MagicMock()
+    monkeypatch.setattr(app, "toggle_ba_selection", toggle)
+
+    _press(app, 48, -125)
+    doc.listeners["mouseup"](_mouse(1000, 150, buttons=0))
+    app.on_feature_click(MagicMock())
+    assert app.state.selected_bas == {"W", "M", "E"}
+    toggle.assert_not_called()
+
+    # A plain click (no drag) still toggles the BA under the pointer.
+    _press(app, 40, -100)
+    doc.listeners["mouseup"](_mouse(300, 100, buttons=0))
+    app.on_feature_click(MagicMock())
+    toggle.assert_called_once()

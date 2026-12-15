@@ -1,0 +1,23 @@
+{
+  "zone_set": "z134",
+  "substations_source": "substations_urban_convex_reeds_20250403.csv",
+  "topology_sources": [
+    "reeds_ba_tx_NARIS_avg.csv",
+    "transmission_capacity_reeds_z134_20261208.csv"
+  ],
+  "connections_source": "all_substation_data_temp_20250406.parquet",
+  "excluded_sub_id": 124169,
+  "num_regions": 134,
+  "num_substation_ids": 2597,
+  "num_edges": 369242,
+  "num_case_route_edges": 750,
+  "num_nodes": 671,
+  "num_topology_rows": 624,
+  "notes": [
+    "edges.parquet columns: start_id, dest_id, u (msa_id), v (msa_id), u_base_region, v_base_region, cost ($/MW), dist (km), line_loss_frac, is_hvdc (bool)",
+    "nodes.csv: msa_id (CBSAFP str), pop, base_region",
+    "sub_to_msa.csv: substation_id (int32), msa_id (str)",
+    "topology_base.csv: region_from_base, region_to_base (both directions included)",
+    "No region_aggregations applied here; apply at calc time via settings."
+  ]
+}

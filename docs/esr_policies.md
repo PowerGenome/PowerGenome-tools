@@ -125,7 +125,7 @@ For example, if a region has:
 
 The region's RPS requirement = 0.6 × 30% + 0.4 × 20% = **26%**
 
-Population data comes from `web/data/state_policies/state-pop-fraction.csv`.
+Population data comes from the selected zone set’s `data/region_sets/<zone_set>/state-pop-fraction.csv`, built from pinned ReEDS county populations.
 
 ### Regions Spanning Multiple Zones
 
@@ -226,9 +226,9 @@ Technology qualification is applied uniformly across all states. In reality, som
 | `web/data/state_policies/rectable.csv` | State-to-state trading relationships |
 | `web/data/state_policies/rps_fraction.csv` | RPS requirements by state and year |
 | `web/data/state_policies/ces_fraction.csv` | CES requirements by state and year |
-| `web/data/state_policies/state-pop-fraction.csv` | Population fractions by BA and state |
+| `data/region_sets/<zone_set>/state-pop-fraction.csv` | Population fractions by base zone and state |
 | `web/data/state_policies/allowed_techs.csv` | Technology qualification keywords |
-| `web/data/hierarchy.csv` | BA hierarchy (includes state and interconnect) |
+| `data/region_sets/<zone_set>/hierarchy.csv` | Base zone hierarchy (includes state and interconnect) |
 
 ## Related Documentation
 

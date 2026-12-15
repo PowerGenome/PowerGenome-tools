@@ -455,41 +455,69 @@ class TestReadWorkflowZip:
 
 
 class TestImportWorkflowBytes:
-    def test_wrong_filename_extension_raises(self, cluster_app):
+    async def test_wrong_filename_extension_raises(self, cluster_app):
         with pytest.raises(ValueError, match="workflow_state.yml"):
-            cluster_app._import_workflow_bytes(b"data", "some_file.csv")
+            await cluster_app._import_workflow_bytes(b"data", "some_file.csv")
 
-    def test_txt_extension_raises(self, cluster_app):
+    async def test_txt_extension_raises(self, cluster_app):
         with pytest.raises(ValueError, match="workflow_state.yml"):
-            cluster_app._import_workflow_bytes(b"data", "workflow_state.txt")
+            await cluster_app._import_workflow_bytes(b"data", "workflow_state.txt")
 
-    def test_standalone_yml_with_required_files_raises(self, cluster_app):
+    async def test_standalone_yml_with_required_files_raises(self, cluster_app):
         """A standalone .yml with required supplemental files must reject and
         prompt the user to upload the full ZIP instead."""
         m = _minimal_manifest(
             supplemental=["resource_groups_unspecified_default/groups.json"]
         )
         with pytest.raises(ValueError, match="supplemental"):
-            cluster_app._import_workflow_bytes(_manifest_bytes(m), "workflow_state.yml")
+            await cluster_app._import_workflow_bytes(
+                _manifest_bytes(m), "workflow_state.yml"
+            )
 
-    def test_standalone_yml_no_supplemental_files_restores_state(self, cluster_app):
+    async def test_standalone_yml_no_supplemental_files_restores_state(
+        self, cluster_app
+    ):
         """A standalone workflow_state.yml with no required supplemental files
         should succeed and restore state fields without error."""
         m = _minimal_manifest(
             state={"selected_bas": ["BA1", "BA2"], "is_clustered": True},
         )
         # Should not raise; DOM calls are safe with MagicMock
-        cluster_app._import_workflow_bytes(_manifest_bytes(m), "workflow_state.yml")
+        await cluster_app._import_workflow_bytes(
+            _manifest_bytes(m), "workflow_state.yml"
+        )
         assert "BA1" in cluster_app.state.selected_bas
         assert "BA2" in cluster_app.state.selected_bas
         assert cluster_app.state.is_clustered is True
 
-    def test_standalone_yaml_extension_accepted(self, cluster_app):
+    async def test_standalone_yaml_extension_accepted(self, cluster_app):
         """workflow_state.yaml (with 'a') is also accepted for standalone import."""
         m = _minimal_manifest(state={"is_manual_mode": False})
-        cluster_app._import_workflow_bytes(_manifest_bytes(m), "workflow_state.yaml")
+        await cluster_app._import_workflow_bytes(
+            _manifest_bytes(m), "workflow_state.yaml"
+        )
 
-    def test_zip_import_restores_settings_yamls(self, cluster_app):
+    async def test_z90_import_switches_inputs_before_restoring(
+        self, cluster_app, monkeypatch
+    ):
+        monkeypatch.setattr(cluster_app, "state", cluster_app.AppState())
+
+        async def activate_zone(_select, zone_set):
+            cluster_app.state.zone_set = zone_set
+
+        monkeypatch.setattr(cluster_app, "switch_zone_set", activate_zone)
+        manifest = _minimal_manifest(
+            state={"zone_set": "z90", "selected_bas": ["WA_W"]}
+        )
+        await cluster_app._import_workflow_bytes(
+            _manifest_bytes(manifest), "workflow_state.yml"
+        )
+
+        assert cluster_app.state.zone_set == "z90"
+        assert cluster_app.state.selected_bas == {"WA_W"}
+        assert cluster_app.build_workflow_state_manifest()["state"]["zone_set"] == "z90"
+
+    async def test_zip_import_restores_settings_yamls(self, cluster_app):
         """ZIP import overwrites state.settings_yamls with files from settings/."""
         m = _minimal_manifest()
         data = _build_zip(
@@ -498,11 +526,11 @@ class TestImportWorkflowBytes:
                 "settings/model_definition.yml": b"regions:\n  - R1\n",
             }
         )
-        cluster_app._import_workflow_bytes(data, "export.zip")
+        await cluster_app._import_workflow_bytes(data, "export.zip")
         assert "model_definition.yml" in cluster_app.state.settings_yamls
         assert "R1" in cluster_app.state.settings_yamls["model_definition.yml"]
 
-    def test_zip_import_restores_resource_group_files(self, cluster_app):
+    async def test_zip_import_restores_resource_group_files(self, cluster_app):
         """ZIP import populates state.resource_group_files for required entries."""
         folder = cluster_app._get_resource_group_name()
         grp = b'{"resource_groups": []}'
@@ -513,7 +541,7 @@ class TestImportWorkflowBytes:
                 f"{folder}/groups.json": grp,
             }
         )
-        cluster_app._import_workflow_bytes(data, "export.zip")
+        await cluster_app._import_workflow_bytes(data, "export.zip")
         assert cluster_app.state.resource_group_files.get("groups.json") == grp
 
 
@@ -940,13 +968,13 @@ class TestImportResetsAndRecomputesCurveData:
             "recompute path runs clean."
         )
 
-    def test_restore_from_zip_clears_renewables_curve_data(self, cluster_app):
+    async def test_restore_from_zip_clears_renewables_curve_data(self, cluster_app):
         """ZIP import must also reset renewables_curve_data to {}."""
         cluster_app.CLUSTER_COLORS = self._COLORS
         cluster_app.state.renewables_curve_data = {"utilitypv": {"R": {}}}
         m = _minimal_manifest()
         data = _build_zip({"workflow_state.yml": _manifest_bytes(m)})
-        cluster_app._import_workflow_bytes(data, "export.zip")
+        await cluster_app._import_workflow_bytes(data, "export.zip")
         assert cluster_app.state.renewables_curve_data == {}
 
     def test_restore_attaches_uploaded_lcoe_onshorewind_for_recompute(
