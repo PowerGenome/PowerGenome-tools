@@ -1121,8 +1121,8 @@ When expanded, the app shows side-by-side wind and solar model-region maps. Regi
 ## Step 9: Weather Years
 
 PowerGenome reads hourly demand and wind, solar and hydro profiles for the years in
-`weather_year` (`data.yml`). Each added year adds 8,760 hourly rows, so most studies use
-one to three years. This optional step helps you pick them for the model regions defined in
+`weather_year` (`data.yml`). Each added year adds 8,760 hourly rows.
+This optional step helps you pick them for the model regions defined in
 Step 1. It uses the same method and committed data as `scripts/select_weather_years.py`;
 see [Weather-Year Selection](weather_years.md) for the details.
 

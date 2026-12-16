@@ -2,8 +2,8 @@
 
 PowerGenome reads the weather years for hourly demand and wind, solar and hydro profiles
 from `weather_year` in `data.yml`. You can give one year or a list. Each added year adds
-8,760 rows to every profile, so memory use, file sizes and solve times grow with it. Most
-studies therefore use one to three years. `scripts/select_weather_years.py` helps you
+8,760 rows to every profile, so memory use, file sizes and solve times grow with it.
+`scripts/select_weather_years.py` helps you
 choose which ones, for your own model regions.
 
 The script does four things:
