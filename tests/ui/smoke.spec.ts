@@ -117,7 +117,7 @@ test.describe('Smoke Tests', () => {
 
         await goToWizardStep(page, 7);
         await expect(page.locator('#generateResourceGroupsBtn')).toBeEnabled();
-        await goToWizardStep(page, 9);
+        await goToWizardStep(page, 10);
         // Network costs for z90 are computed in the background after finalizing.
         await expect(async () => {
             await page.locator('#generateSettingsBtn').click();
