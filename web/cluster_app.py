@@ -343,10 +343,12 @@ WEB_APP_RESOURCE_GROUPS_FOLDER = "resource_groups"
 # groups (Zenodo deposit); users replace it with their local folder.
 EXISTING_RESOURCE_GROUPS_SAMPLE_PATH = "path/to/existing/resource/groups"
 
-# Core input data deposit: every file in the release. Most are referenced by
-# data_location + the per-table *_table settings keys in data.yml; the rest
-# (reserve margins, CPI, project inventory, ReEDS zone geography and
-# transmission expansion costs) are reference tables in the same deposit.
+# Every deposit's file list matches its Zenodo record, including the
+# manifest.json that carries each file's version and release notes.
+# Core input data deposit: most files are referenced by data_location + the
+# per-table *_table settings keys in data.yml; the rest (reserve margins, CPI,
+# project inventory, ReEDS zone geography and transmission expansion costs)
+# are reference tables in the same deposit.
 _CORE_DATA_FILES = [
     "reeds_generators_transformed.csv",
     "plant_region_map.csv",
@@ -366,6 +368,7 @@ _CORE_DATA_FILES = [
     "reeds_zone_counties.csv",
     "reeds_zone_geography.csv",
     "transmission_expansion_cost_reeds.csv",
+    "manifest.json",
 ]
 
 DATA_SOURCES = [
@@ -373,9 +376,12 @@ DATA_SOURCES = [
         "id": "core",
         "title": "PowerGenome Input Data (core)",
         "description": (
-            "Core tabular input data referenced by data.yml: generators, costs, "
-            "heat rates, operational/transmission constraints, fuel prices, load, "
-            "distributed generation, reserve margins, and dollar-year adjustment. "
+            "Core tabular input data. data.yml references the generators, plant "
+            "regions, costs, heat rates, operational/transmission constraints, "
+            "fuel prices, load, distributed generation, regional cost multipliers "
+            "and dollar-year adjustment. The deposit also holds reference tables: "
+            "NERC reserve margins, CPI, the generator project inventory, ReEDS "
+            "zone counties and geography, and transmission expansion costs. "
             "Zone-specific tables carry a zone_set column with rows for the "
             "ReEDS z134 and z90 zone sets; the generated data.yml filters them "
             "to the selected zone set."
@@ -408,6 +414,7 @@ DATA_SOURCES = [
             "onshorewind_site_mapping.parquet",
             "solar_rev_profiles_tidy.parquet",
             "solar_site_mapping.parquet",
+            "manifest.json",
         ],
     },
     {
@@ -444,6 +451,7 @@ DATA_SOURCES = [
             "regional_solar_photovoltaic_True.json",
             "regional_wind_True.json",
             "solar_photovoltaic.parquet",
+            "manifest.json",
         ],
     },
 ]
@@ -9327,8 +9335,9 @@ def generate_data_settings():
         "# weather_year: 2012\n"
         "#   Weather year(s) used for renewable profiles and demand.\n"
         "#   Single int or list of ints (e.g. [2012, 2013]). Available\n"
-        "#   years are 2007-2013 and 2016-2023 (no 2014 or 2015). More years\n"
-        "#   = more hourly rows, more memory, and slower runs.\n"
+        "#   years are 2007-2013 and 2016-2023 (no 2014 or 2015). If unset,\n"
+        "#   PowerGenome uses all 15 years. More years = more hourly rows,\n"
+        "#   more memory, and slower runs.\n"
         "# clustering_n_jobs: 4\n"
         "#   Parallel jobs for new-build renewable profile clustering.\n"
         "#   Higher = faster, but more memory (each job loads its own data).\n"

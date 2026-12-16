@@ -3066,8 +3066,9 @@
                     💡 <strong>Tip:</strong> Two settings in the generated files affect
                     memory and runtime. <code>weather_year</code> in <code>data.yml</code>
                     picks the weather year(s) used for renewable profiles and demand
-                    (2007&ndash;2013 and 2016&ndash;2023; there is no 2014 or 2015); selecting
-                    multiple years increases memory use and processing time.
+                    (2007&ndash;2013 and 2016&ndash;2023; there is no 2014 or 2015). It is
+                    commented out in the generated file, and if it stays unset PowerGenome uses
+                    all 15 years. Set one year, or a short list, to limit memory use and processing time.
                     <code>clustering_n_jobs</code> in <code>data.yml</code> parallelizes new-build
                     renewable profile clustering — more jobs run faster but use more memory.
                 </div>
