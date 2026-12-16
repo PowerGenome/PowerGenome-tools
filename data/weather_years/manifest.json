@@ -1,0 +1,130 @@
+{
+  "generated_at_utc": "2026-12-16T17:29:38Z",
+  "script": "scripts/build_weather_year_inputs.py",
+  "demand": {
+    "scenario": "EER2025_IRAlow",
+    "model_year": 2050
+  },
+  "weather_years": [
+    2007,
+    2008,
+    2009,
+    2010,
+    2011,
+    2012,
+    2013,
+    2016,
+    2017,
+    2018,
+    2019,
+    2020,
+    2021,
+    2022,
+    2023
+  ],
+  "temperature_years": [
+    1998,
+    2024
+  ],
+  "stylized_mix": {
+    "wind_share": 0.25,
+    "solar_share": 0.3
+  },
+  "inputs": [
+    {
+      "file": "data/reeds_load_transformed.parquet",
+      "md5": "1a83cec2d72b36e3ae7f1e6e9f12f3b2",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256662. Zone-level hourly load (UTC) built from ReEDS demand_EER2025_IRAlow.h5 (Zenodo 18435264, md5 385b0f7ef9117390a10ea2ada1c0961b), allocated to zones with ReEDS county population weights."
+    },
+    {
+      "file": "data/reeds_zone_geography.csv",
+      "md5": "2ea5d4e05cb5887680c9c36e40e187d3",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256662. Zone county-footprint hashes, used as profile site IDs."
+    },
+    {
+      "file": "existing_resource_groups/onshore_wind.parquet",
+      "md5": "7c9d6194ca9b5267086cf20056278305",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256713. Existing onshore wind hourly capacity factors (UTC), one site per zone county footprint."
+    },
+    {
+      "file": "existing_resource_groups/solar_photovoltaic.parquet",
+      "md5": "ba222f5a4fff86c57d66e6e081964bfc",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256713. Existing utility solar hourly AC capacity factors (UTC), one site per zone county footprint."
+    },
+    {
+      "file": "existing_resource_groups/hydro_conventional.parquet",
+      "md5": "20a6bd815ec1a735f122139527b1c770",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256713. Conventional hydro capacity factors: monthly EIA generation shaped to hourly."
+    },
+    {
+      "file": "existing_resource_groups/hydro_run_of_river.parquet",
+      "md5": "8fb2a186418d5c3b64f434ef1d0201c0",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256713. Run-of-river hydro capacity factors: monthly EIA generation shaped to hourly."
+    },
+    {
+      "file": "existing_resource_groups/existing_onshorewind_reeds_ba_metadata.csv",
+      "md5": "a9aec549630cad6a63f93202d87ea632",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256713. Existing onshore wind capacity by zone_set and region."
+    },
+    {
+      "file": "existing_resource_groups/existing_solar_reeds_ba_metadata.csv",
+      "md5": "461209292ae3125fae228c8eef8e4f2b",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256713. Existing solar capacity by zone_set and region."
+    },
+    {
+      "file": "existing_resource_groups/existing_hydro_conventional_reeds_ba_metadata.csv",
+      "md5": "546c660e6327a7be4087f9d11f492af3",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256713. Existing conventional hydro capacity by zone_set and region."
+    },
+    {
+      "file": "existing_resource_groups/existing_hydro_run_of_river_reeds_ba_metadata.csv",
+      "md5": "ddadd8efa086ea2e86d68c5a72a5a2e7",
+      "source": "PowerGenome-data 2026.12.15.v1, Zenodo record 25256713. Existing run-of-river hydro capacity by zone_set and region."
+    },
+    {
+      "file": "temperature_state.h5",
+      "md5": "43f69d6216f209082417b558e74bd349",
+      "source": "ReEDS temperature_state.h5, Zenodo record 19390491: hourly state mean temperature (UTC), 1998-2024."
+    },
+    {
+      "file": "inputs/shapefiles/timezones.gpkg",
+      "md5": "7fa6f26848a04d801ad0ac7577ea7a16",
+      "source": "ReEDS inputs/shapefiles/timezones.gpkg (commit 2cfcb12): US time zone polygons, used to give each zone its standard UTC offset."
+    }
+  ],
+  "zone_sets": {
+    "z90": {
+      "zones": 90,
+      "days": 5469,
+      "zones_with_wind": 62,
+      "zones_with_solar": 86,
+      "zones_with_hydro": 74,
+      "hours_dropped_to_align": {
+        "demand": 0,
+        "wind": 0,
+        "solar": 0
+      }
+    },
+    "z134": {
+      "zones": 134,
+      "days": 5469,
+      "zones_with_wind": 81,
+      "zones_with_solar": 126,
+      "zones_with_hydro": 94,
+      "hours_dropped_to_align": {
+        "demand": 0,
+        "wind": 0,
+        "solar": 0
+      }
+    }
+  },
+  "outputs": {
+    "state_temperature_daily.parquet": "2378af702d0e2512583ed338c181bafa",
+    "z134/group_daily_peaks.parquet": "18e675c51d9329c7b9fd2cdcd1ee693b",
+    "z134/zone_daily.parquet": "05759b3fbf0e33cbbbf4b5178306cee8",
+    "z134/zones.csv": "4d487cd95512882e61fc2d5d5c713451",
+    "z90/group_daily_peaks.parquet": "6f266b6e07788f98aefa14b665f81f5d",
+    "z90/zone_daily.parquet": "cf6f77a69943492f2287d9d9e3a597e4",
+    "z90/zones.csv": "46372ddfa895a278d67192372055d2ad"
+  }
+}
