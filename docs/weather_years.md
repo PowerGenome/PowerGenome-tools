@@ -15,7 +15,9 @@ The script does four things:
    later.
 4. **Prints a ready-to-paste `weather_year` setting** and writes a short report.
 
-It runs in a few seconds from data committed to this repository.
+It runs in a few seconds from data committed to this repository. The same analysis runs in
+the web app's [Weather Years step](web_app.md#step-9-weather-years), which writes the chosen
+years into the exported `data.yml`.
 
 ## Running it
 

@@ -1,13 +1,13 @@
-"""Tests for the Step 9 data-download guidance (DATA_SOURCES config).
+"""Tests for the Step 10 data-download guidance (DATA_SOURCES config).
 
 Covers:
 - The DATA_SOURCES deposit metadata (ids/fields/production Zenodo URLs).
 - build_data_yml_snippet(): example data.yml paths derived from DATA_SOURCES.
 - render_data_sources_md(): Markdown guide bundled into the export ZIP.
-- render_data_sources_html(): HTML fragment injected into the Step 9 pane.
+- render_data_sources_html(): HTML fragment injected into the Step 10 pane.
 - populate_data_sources_section(): wires the HTML fragment into #dataSourcesContent.
 - on_download_all_settings: DATA_SOURCES.md is included at the ZIP root.
-- web/index.html: Step 9 contains the "Download input data" section.
+- web/index.html: Step 10 contains the "Download input data" section.
 - Step 7 new-build resource groups guidance: the new-build note appears in both
   render_data_sources_md()/render_data_sources_html() and in the Step 7 pane.
 """
@@ -374,7 +374,13 @@ class TestGenerateDataSettings:
         holds a real string."""
         name_el = MagicMock()
         name_el.value = "my_rg"
-        cluster_app.document.getElementById = MagicMock(return_value=name_el)
+        blank_el = MagicMock()
+        blank_el.value = ""
+        cluster_app.document.getElementById = MagicMock(
+            side_effect=lambda element_id: (
+                name_el if element_id == "resourceGroupName" else blank_el
+            )
+        )
 
         data = yaml.safe_load(cluster_app.generate_data_settings())
 
@@ -524,7 +530,7 @@ class TestRenderDataSourcesMd:
 
         assert "## New-build resource groups (Step 7)" in md
         # Stable, human-meaningful substring of NEW_BUILD_RESOURCE_GROUPS_NOTE
-        assert "included automatically in the final Export (Step 9) ZIP" in md
+        assert "included automatically in the final Export (Step 10) ZIP" in md
 
         new_build_idx = md.index("## New-build resource groups (Step 7)")
         example_idx = md.index("## Example data.yml paths")
@@ -566,12 +572,12 @@ class TestRenderDataSourcesMd:
     def test_new_build_note_mentions_settings_folder_placement(self, cluster_app):
         """The Step 7 note places the new-build folder inside the export ZIP."""
         note = cluster_app.NEW_BUILD_RESOURCE_GROUPS_NOTE
-        assert "included automatically in the final Export (Step 9) ZIP" in note
+        assert "included automatically in the final Export (Step 10) ZIP" in note
         assert "region-specific folder" in note
         assert "`settings`" in note
         assert "no manual download" in note
         md = cluster_app.render_data_sources_md()
-        assert "included automatically in the final Export (Step 9) ZIP" in md
+        assert "included automatically in the final Export (Step 10) ZIP" in md
         # The md bundles the snippet; its new-build comment records the placement.
         assert "# new-build groups, in the export ZIP" in md
 
@@ -805,7 +811,7 @@ class TestRenderDataSourcesHtml:
         rather than literal backticks.
         """
         html = cluster_app.render_data_sources_html()
-        assert "included automatically in the final Export (Step 9) ZIP" in html
+        assert "included automatically in the final Export (Step 10) ZIP" in html
         assert "<code>settings</code> folder" in html
         assert "`" not in cluster_app.render_data_sources_html()
         assert "no manual download" in html
@@ -817,7 +823,7 @@ class TestRenderDataSourcesHtml:
         assert "New-build resource groups (Step 7)" in html
         # html.escape leaves RESOURCE_GROUPS and the em dash unchanged, so the
         # same stable substring used for the Markdown note works here.
-        assert "included automatically in the final Export (Step 9) ZIP" in html
+        assert "included automatically in the final Export (Step 10) ZIP" in html
 
         new_build_idx = html.index("New-build resource groups (Step 7)")
         example_idx = html.index("<h4>Example data.yml paths</h4>")
@@ -1036,20 +1042,20 @@ class TestDataSourcesMdInZip:
 
 
 # ---------------------------------------------------------------------------
-# index.html Step 9 presence
+# index.html Step 10 presence
 # ---------------------------------------------------------------------------
 
 
-class TestIndexHtmlStep9:
-    def test_step9_has_download_input_data_section_after_zip_button(self):
+class TestIndexHtmlStep10:
+    def test_step10_has_download_input_data_section_after_zip_button(self):
         html = _read_index_html()
-        step9_start = html.find('<div id="step-9"')
-        assert step9_start != -1, "Could not find Step 9 pane"
-        step9 = html[step9_start:]
+        step10_start = html.find('<div id="step-10"')
+        assert step10_start != -1, "Could not find Step 10 pane"
+        step10 = html[step10_start:]
 
-        zip_button_idx = step9.find("Download All as ZIP")
-        label_idx = step9.find("<label>Download input data</label>")
-        div_idx = step9.find('<div id="dataSourcesContent"')
+        zip_button_idx = step10.find("Download All as ZIP")
+        label_idx = step10.find("<label>Download input data</label>")
+        div_idx = step10.find('<div id="dataSourcesContent"')
 
         assert zip_button_idx != -1, "Could not find the Download All as ZIP button"
         assert label_idx != -1, "Could not find the Download input data label"

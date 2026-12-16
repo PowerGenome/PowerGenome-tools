@@ -470,3 +470,27 @@ def test_matches_reference_analysis():
         pd.Timestamp("2020-08-08"),
         pd.Timestamp("2022-08-30"),
     ]
+
+
+def test_parse_weather_years():
+    years = [2007, 2011, 2018, 2021]
+    assert wy.parse_weather_years("2021, 2011", years) == [2011, 2021]
+    assert wy.parse_weather_years("weather_year: [2018, 2018]", years) == [2018]
+    assert wy.parse_weather_years("  ", years) == []
+    with pytest.raises(ValueError, match="2014 not available"):
+        wy.parse_weather_years("2014", years)
+    with pytest.raises(ValueError, match="not a year"):
+        wy.parse_weather_years("2011; 2018", years)
+
+
+@needs_data
+def test_selection_csvs(wecc):
+    _, sel, _ = wecc
+    files = wy.selection_csvs(sel)
+    assert set(files) >= {
+        "year_typicality.csv",
+        "year_subsets.csv",
+        "event_counts.csv",
+        "extreme_weeks.csv",
+    }
+    assert "2018" in files["year_subsets.csv"].splitlines()[1]

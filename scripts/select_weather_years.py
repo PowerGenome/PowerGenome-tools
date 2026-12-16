@@ -91,20 +91,8 @@ def main(
     )
 
     output.mkdir(parents=True, exist_ok=True)
-    csv = dict(index=False, float_format="%.4f")
-    sel.typicality.to_csv(output / "year_typicality.csv", **csv)
-    sel.ranking.to_csv(output / "year_ranking.csv", **csv)
-    subsets = sel.subsets.assign(
-        weather_years=sel.subsets["weather_years"].apply(
-            lambda ys: " ".join(map(str, ys))
-        )
-    )
-    subsets.to_csv(output / "year_subsets.csv", **csv)
-    sel.events.to_csv(output / "event_counts.csv", index=False)
-    sel.weeks.to_csv(output / "extreme_weeks.csv", **csv)
-    sel.hydro.to_csv(output / "hydro_years.csv", **csv)
-    if not sel.temperature.empty:
-        sel.temperature.to_csv(output / "temperature_context.csv", **csv)
+    for name, text in wy.selection_csvs(sel).items():
+        (output / name).write_text(text)
     (output / "summary.md").write_text(wy.summary_markdown(sel))
 
     typer.echo(f"Wrote {output}/ (summary.md and CSVs)")

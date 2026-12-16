@@ -31,7 +31,9 @@ The web application guides you through a 9-step workflow to build complete Power
 
 8. **Renewables Clustering** - Build `renewables_clusters` settings from demand shares and LCOE data. Filter to the most cost-effective wind and solar sites to keep model size manageable while providing sufficient capacity options. Visualize supply curves to understand resource selection.
 
-9. **Export** - Generate and download complete PowerGenome settings YAML files, including `model_definition.yml`, `resources.yml`, `fuels.yml`, `transmission.yml`, and other configuration files ready for use with PowerGenome. The Download All ZIP also includes `settings/data.yml` (with customizable resource and primary data path placeholders) and, when available, a generated network-cost CSV under `extra_inputs/`.
+9. **Weather Years** - Rank the 15 ReEDS weather years by how typical each is in your model regions, find the best sets of a few years, see the worst net-load weeks, and pick the `weather_year` setting written to `data.yml`. Optional.
+
+10. **Export** - Generate and download complete PowerGenome settings YAML files, including `model_definition.yml`, `resources.yml`, `fuels.yml`, `transmission.yml`, and other configuration files ready for use with PowerGenome. The Download All ZIP also includes `settings/data.yml` (with customizable resource and primary data path placeholders) and, when available, a generated network-cost CSV under `extra_inputs/`.
 
 ## Key Features
 

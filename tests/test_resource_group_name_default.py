@@ -7,9 +7,9 @@ Covers:
 - update_resource_group_name_default(): refreshes the #resourceGroupName input
   only when it holds the previous auto default / the static placeholder / is
   empty, preserving custom user names; no-ops when the element is missing; and
-  re-populates the Step 9 data-sources section so its example snippet reflects
+  re-populates the Step 10 data-sources section so its example snippet reflects
   the refreshed name.
-- on_resource_group_name_change(): re-populates the Step 9 data-sources section
+- on_resource_group_name_change(): re-populates the Step 10 data-sources section
   when the Step 7 region name is edited.
 - _get_resource_group_name(): falls back to the derived default when the input
   is empty or whitespace.
@@ -334,7 +334,7 @@ class TestUpdateResourceGroupNameDefault:
     def _fresh_name_and_content_elements(self):
         """Return (name_el, content_el) plus a getElementById that routes by id.
 
-        The Step 9 data-sources section re-population reads both
+        The Step 10 data-sources section re-population reads both
         ``resourceGroupName`` (for the live folder name) and
         ``dataSourcesContent`` (the container to fill), so the mock must return
         a different fake per id.
@@ -349,7 +349,7 @@ class TestUpdateResourceGroupNameDefault:
         )
 
     def test_repopulates_data_sources_section_with_new_default(self, cluster_app):
-        """After refreshing the default, the Step 9 snippet shows that folder."""
+        """After refreshing the default, the Step 10 snippet shows that folder."""
         _setup_derived_state(cluster_app)
         name_el, content_el, get_by_id = self._fresh_name_and_content_elements()
         cluster_app.document.getElementById = get_by_id
@@ -358,7 +358,7 @@ class TestUpdateResourceGroupNameDefault:
 
         assert name_el.value == HIGH_LEVEL_DEFAULT
         assert HIGH_LEVEL_DEFAULT in content_el.innerHTML, (
-            "the Step 9 data-sources section should re-render using the "
+            "the Step 10 data-sources section should re-render using the "
             "refreshed Step 7 region name"
         )
 
@@ -397,7 +397,7 @@ class TestUpdateResourceGroupNameDefault:
 
 
 class TestOnResourceGroupNameChange:
-    """Typing in the Step 7 region name refreshes the Step 9 method snippet."""
+    """Typing in the Step 7 region name refreshes the Step 10 method snippet."""
 
     def test_repopulates_data_sources_section_with_live_name(self, cluster_app):
         """The handler re-renders the snippet with the current input value."""

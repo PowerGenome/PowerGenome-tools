@@ -806,6 +806,49 @@ def select_weather_years(
     )
 
 
+def parse_weather_years(text: str, available) -> list[int]:
+    """Parse "2018" or "2011, 2021" (or a pasted ``weather_year:`` line) into years."""
+    text = str(text or "").strip()
+    if text.startswith("weather_year"):
+        text = text.split(":", 1)[-1]
+    tokens = [
+        t for t in text.replace("[", " ").replace("]", " ").replace(",", " ").split()
+    ]
+    years = []
+    for token in tokens:
+        if not token.isdigit():
+            raise ValueError(f"'{token}' is not a year")
+        years.append(int(token))
+    bad = sorted(set(years) - set(int(y) for y in available))
+    if bad:
+        raise ValueError(
+            f"{', '.join(map(str, bad))} not available; choose from "
+            f"{', '.join(map(str, sorted(available)))}"
+        )
+    return sorted(set(years))
+
+
+def selection_csvs(sel: Selection) -> dict[str, str]:
+    """The CSV outputs, by file name."""
+    fmt = dict(index=False, float_format="%.4f")
+    subsets = sel.subsets.assign(
+        weather_years=sel.subsets["weather_years"].apply(
+            lambda ys: " ".join(map(str, ys))
+        )
+    )
+    files = {
+        "year_typicality.csv": sel.typicality.to_csv(**fmt),
+        "year_ranking.csv": sel.ranking.to_csv(**fmt),
+        "year_subsets.csv": subsets.to_csv(**fmt),
+        "event_counts.csv": sel.events.to_csv(index=False),
+        "extreme_weeks.csv": sel.weeks.to_csv(**fmt),
+        "hydro_years.csv": sel.hydro.to_csv(**fmt),
+    }
+    if not sel.temperature.empty:
+        files["temperature_context.csv"] = sel.temperature.to_csv(**fmt)
+    return files
+
+
 def weather_year_setting(years) -> str:
     years = sorted(int(y) for y in years)
     return f"weather_year: {years[0]}" if len(years) == 1 else f"weather_year: {years}"
@@ -887,6 +930,54 @@ def suggested_weeks(sel: Selection) -> pd.DataFrame:
 
 def _fmt_years(ys):
     return ", ".join(str(y) for y in ys)
+
+
+CAVEATS = [
+    "Demand is one scenario: ReEDS EER2025 IRA-Low for 2050, on 2007–2013 and 2016–2023 weather.",
+    "Wind and solar are the existing fleet's capacity factors (PowerGenome-data existing "
+    "resource groups), weighted by existing capacity. New-build sites may behave differently.",
+    "Net load uses a stylized mix sized per ReEDS transmission group; transmission and "
+    "storage are not modeled.",
+    "Temperature is state-level, so zones in the same state share one series; scores "
+    "without temperature are reported too.",
+    "Hydro is monthly generation shaped to hourly: good for seasonal and drought analysis, "
+    "not for weekly swings.",
+    "2014, 2015 and 2024 are not in the demand, wind and solar profiles.",
+    "Days are in each zone's local standard time.",
+]
+
+
+def context_notes(sel: Selection) -> tuple[str | None, str | None]:
+    """Sentences on the system's hydro years and the 1998-2024 temperature record."""
+    rd = sel.region_data
+    focus = SYSTEM if SYSTEM in rd.all_regions else rd.regions[0]
+    hydro_note = temp_note = None
+    h = sel.hydro[sel.hydro["region"] == focus] if not sel.hydro.empty else sel.hydro
+    if not h.empty:
+        hydro_note = (
+            f"Hydro energy as % of average ({focus}): "
+            + ", ".join(f"{r.year} {r.annual_pct_of_mean:.0f}%" for r in h.itertuples())
+            + "."
+        )
+    t = sel.temperature
+    if not t.empty:
+        t = t[t["region"] == focus]
+        early = t[(t["year"] >= 2007) & (t["year"] <= 2015)]["heat_days"].mean()
+        late = t[(t["year"] >= 2016) & (t["year"] <= 2024)]["heat_days"].mean()
+        prof = t[t["in_profiles"]]["heat_days"].mean()
+        allyrs = t["heat_days"].mean()
+        temp_note = (
+            f"On 1998–2024 state temperatures ({focus}), the profile years average "
+            f"{prof:.1f} heat days a year (≥ p99 of 1998–2024) against {allyrs:.1f} over the "
+            f"whole record; 2016–2024 averages {late:.1f} and 2007–2015 {early:.1f}. "
+            + (
+                "Recent years are hotter, so an equal weighting of years under-represents "
+                "recent heat; consider a recent-year weight above 1."
+                if late > 1.5 * max(early, 0.1)
+                else "Heat frequency is similar in the two halves of the record."
+            )
+        )
+    return hydro_note, temp_note
 
 
 def summary_markdown(sel: Selection) -> str:
@@ -990,51 +1081,12 @@ def summary_markdown(sel: Selection) -> str:
         lines.append("|---|" + "---:|" * len(table.columns))
         for event, row in table.iterrows():
             lines.append(f"| {event} | " + " | ".join(str(int(v)) for v in row) + " |")
-    if not sel.hydro.empty:
-        h = sel.hydro[sel.hydro["region"] == focus]
-        if not h.empty:
-            lines += [
-                "",
-                f"Hydro energy as % of average ({focus}): "
-                + ", ".join(
-                    f"{r.year} {r.annual_pct_of_mean:.0f}%" for r in h.itertuples()
-                )
-                + ".",
-            ]
-    t = sel.temperature
-    if not t.empty:
-        t = t[t["region"] == focus]
-        early = t[(t["year"] >= 2007) & (t["year"] <= 2015)]["heat_days"].mean()
-        late = t[(t["year"] >= 2016) & (t["year"] <= 2024)]["heat_days"].mean()
-        prof = t[t["in_profiles"]]["heat_days"].mean()
-        allyrs = t["heat_days"].mean()
-        lines += [
-            "",
-            "## Long-term temperature context",
-            "",
-            f"On 1998–2024 state temperatures ({focus}), the profile years average "
-            f"{prof:.1f} heat days a year (≥ p99 of 1998–2024) against {allyrs:.1f} over the "
-            f"whole record; 2016–2024 averages {late:.1f} and 2007–2015 {early:.1f}. "
-            + (
-                "Recent years are hotter, so an equal weighting of years under-represents "
-                "recent heat; consider `--recent-weight`."
-                if late > 1.5 * max(early, 0.1)
-                else "Heat frequency is similar in the two halves of the record."
-            ),
-        ]
+    hydro_note, temp_note = context_notes(sel)
+    if hydro_note:
+        lines += ["", hydro_note]
+    if temp_note:
+        lines += ["", "## Long-term temperature context", "", temp_note]
     lines += ["", "## Caveats", ""]
-    caveats = [
-        "Demand is one scenario: ReEDS EER2025 IRA-Low for 2050, on 2007–2013 and 2016–2023 weather.",
-        "Wind and solar are the existing fleet's capacity factors (PowerGenome-data existing "
-        "resource groups), weighted by existing capacity. New-build sites may behave differently.",
-        "Net load uses a stylized mix sized per ReEDS transmission group; transmission and "
-        "storage are not modeled.",
-        "Temperature is state-level, so zones in the same state share one series; scores "
-        "without temperature are reported too.",
-        "Hydro is monthly generation shaped to hourly: good for seasonal and drought analysis, "
-        "not for weekly swings.",
-        "2014, 2015 and 2024 are not in the demand, wind and solar profiles.",
-        "Days are in each zone's local standard time.",
-    ]
+    caveats = CAVEATS
     lines += [f"* {c}" for c in caveats + rd.notes]
     return "\n".join(lines) + "\n"
