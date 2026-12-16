@@ -89,7 +89,7 @@ uv run python scripts/build_reeds_region_sets.py \
 
 The builder verifies county memberships against ReEDS zone hashes, joins county geometry by FIPS, and dissolves boundaries by zone. It keeps zone IDs in ReEDS' original case, filters transmission by zone set, and sums hourly `EER2025_IRAlow` load to annual 2050 MWh by zone and weather year. It also splits plant assignments by zone set and sums the pinned ReEDS county populations by zone and state for ESR weighting. The GeoJSON is simplified for the map.
 
-To refresh the fleet and plant maps using the existing zone hierarchies, run the command below. The shared fleet is written alongside `region_sets/`. These browser files use the fleet from PowerGenome-data PR #39, as included in PR #41 at `e4bb465`. [Fleet refresh](https://github.com/gschivley/PowerGenome-data/pull/39), [Pinned PowerGenome-data inputs](https://github.com/gschivley/PowerGenome-data/tree/e4bb4654206b88c7ebf4a06fc4c707eb393be57a/data)
+To refresh the fleet and plant maps using the existing zone hierarchies, run the command below. The shared fleet is written alongside `region_sets/`. The bundled fleet comes from PowerGenome-data release 2026.12.15.v1 ([Zenodo record 25256662](https://zenodo.org/records/25256662)). The per-zone-set plant maps and transmission capacity in `region_sets/` are identical to that release, and the 2007-2013 annual demand matches it to rounding.
 
 ```bash
 uv run python scripts/build_reeds_region_sets.py --plants-only \
