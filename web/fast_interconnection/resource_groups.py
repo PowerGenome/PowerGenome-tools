@@ -10,12 +10,12 @@ import pandas as pd
 ATB_TECH_MAP = {"onshorewind": "landbasedwind", "solar": "utilitypv"}
 DEFAULT_PROFILE_PATHS = {
     "onshorewind": {
-        "profiles": "onshorewind_rev_profiles_20240801_tidy.parquet",
-        "site_map": "onshorewind_site_mapping_20240801.parquet",
+        "profiles": "onshorewind_rev_profiles_tidy.parquet",
+        "site_map": "onshorewind_site_mapping.parquet",
     },
     "solar": {
-        "profiles": "solar_rev_profiles_20240801_tidy.parquet",
-        "site_map": "solar_site_mapping_20240801.parquet",
+        "profiles": "solar_rev_profiles_tidy.parquet",
+        "site_map": "solar_site_mapping.parquet",
     },
 }
 

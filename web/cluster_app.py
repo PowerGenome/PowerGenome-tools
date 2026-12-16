@@ -343,8 +343,12 @@ WEB_APP_RESOURCE_GROUPS_FOLDER = "resource_groups"
 # groups (Zenodo deposit); users replace it with their local folder.
 EXISTING_RESOURCE_GROUPS_SAMPLE_PATH = "path/to/existing/resource/groups"
 
-# Core input data deposit: files referenced by data_location + the per-table
-# *_table settings keys in data.yml.
+# Every deposit's file list matches its Zenodo record, including the
+# manifest.json that carries each file's version and release notes.
+# Core input data deposit: most files are referenced by data_location + the
+# per-table *_table settings keys in data.yml; the rest (reserve margins, CPI,
+# project inventory, ReEDS zone geography and transmission expansion costs)
+# are reference tables in the same deposit.
 _CORE_DATA_FILES = [
     "reeds_generators_transformed.csv",
     "plant_region_map.csv",
@@ -358,9 +362,13 @@ _CORE_DATA_FILES = [
     "regional_cost_multipliers.csv",
     "distributed_capacity.parquet",
     "distributed_profiles.parquet",
-    "reserve_margins.csv",
     "nerc_reserve_margins.csv",
     "cpi_data.csv",
+    "generator_project_inventory.csv",
+    "reeds_zone_counties.csv",
+    "reeds_zone_geography.csv",
+    "transmission_expansion_cost_reeds.csv",
+    "manifest.json",
 ]
 
 DATA_SOURCES = [
@@ -368,13 +376,19 @@ DATA_SOURCES = [
         "id": "core",
         "title": "PowerGenome Input Data (core)",
         "description": (
-            "Core tabular input data referenced by data.yml: generators, costs, "
-            "heat rates, operational/transmission constraints, fuel prices, load, "
-            "distributed generation, reserve margins, and dollar-year adjustment."
+            "Core tabular input data. data.yml references the generators, plant "
+            "regions, costs, heat rates, operational/transmission constraints, "
+            "fuel prices, load, distributed generation, regional cost multipliers "
+            "and dollar-year adjustment. The deposit also holds reference tables: "
+            "NERC reserve margins, CPI, the generator project inventory, ReEDS "
+            "zone counties and geography, and transmission expansion costs. "
+            "Zone-specific tables carry a zone_set column with rows for the "
+            "ReEDS z134 and z90 zone sets; the generated data.yml filters them "
+            "to the selected zone set."
         ),
-        "url": "https://zenodo.org/records/22233228",
-        "doi": "10.5281/zenodo.22233228",
-        "record_id": "22233228",
+        "url": "https://zenodo.org/records/25256662",
+        "doi": "10.5281/zenodo.25256662",
+        "record_id": "25256662",
         "target_folder": "data",
         "settings_keys": ["data_location"],
         "files": _CORE_DATA_FILES,
@@ -384,55 +398,60 @@ DATA_SOURCES = [
         "title": "PowerGenome Renewable Resource Profiles",
         "description": (
             "Hourly capacity-factor profiles for new-build renewable resource "
-            "groups. Point RESOURCE_GROUP_PROFILES at the folder containing these "
-            "profile files."
+            "groups, for weather years 2007-2013 and 2016-2023 (there is no 2014 "
+            "or 2015). Point RESOURCE_GROUP_PROFILES at the folder containing "
+            "these profile files."
         ),
-        "url": "https://zenodo.org/records/22235855",
-        "doi": "10.5281/zenodo.22235855",
-        "record_id": "22235855",
+        "url": "https://zenodo.org/records/25256813",
+        "doi": "10.5281/zenodo.25256813",
+        "record_id": "25256813",
         "target_folder": "resource_profiles",
         "settings_keys": ["RESOURCE_GROUP_PROFILES"],
         "files": [
-            "offshorewind_rev_profiles_20240801_tidy.parquet",
-            "offshorewind_site_mapping_20240801.parquet",
-            "onshorewind_rev_profiles_20240801_tidy.parquet",
-            "onshorewind_site_mapping_20240801.parquet",
-            "solar_rev_profiles_20240801_tidy.parquet",
-            "solar_site_mapping_20240801.parquet",
+            "offshorewind_rev_profiles_tidy.parquet",
+            "offshorewind_site_mapping.parquet",
+            "onshorewind_rev_profiles_tidy.parquet",
+            "onshorewind_site_mapping.parquet",
+            "solar_rev_profiles_tidy.parquet",
+            "solar_site_mapping.parquet",
+            "manifest.json",
         ],
     },
     {
         "id": "resource_groups",
         "title": "PowerGenome Existing Renewable Resource Groups",
         "description": (
-            "Pre-built resource group metadata for existing renewable generators. "
+            "Pre-built resource groups and hourly profiles for existing "
+            "renewable and hydro generators, covering the ReEDS z134 and z90 "
+            "zone sets and weather years 2007-2013 and 2016-2023. "
             "The RESOURCE_GROUPS setting accepts a list of folders: one entry is "
             "the region-specific folder for the new-build wind/solar resource "
             "groups generated in Step 7 (Interconnection) of this web app (these "
             "files are included in the final Export ZIP); the other entry points "
             "to this deposit's folder (the existing resource groups)."
         ),
-        "url": "https://zenodo.org/records/22235662",
-        "doi": "10.5281/zenodo.22235662",
-        "record_id": "22235662",
+        "url": "https://zenodo.org/records/25256713",
+        "doi": "10.5281/zenodo.25256713",
+        "record_id": "25256713",
         "target_folder": "existing_resource_groups",
         "settings_keys": ["RESOURCE_GROUPS"],
         "files": [
-            "existing_hydro_reeds_ba_metadata.csv",
+            "existing_hydro_conventional_reeds_ba_metadata.csv",
+            "existing_hydro_run_of_river_reeds_ba_metadata.csv",
             "existing_offshorewind_reeds_ba_metadata.csv",
-            "existing_onshore_wind_reeds_ba_profiles_20250513_tidy.parquet",
             "existing_onshorewind_reeds_ba_metadata.csv",
-            "existing_osw_profiles.csv",
-            "existing_osw_profiles_tidy.parquet",
             "existing_solar_reeds_ba_metadata.csv",
-            "existing_solar_reeds_ba_profiles_20250513_tidy.parquet",
-            "hydro_conventional_2007_2013.parquet",
-            "hydro_run_of_river_2007_2013.parquet",
+            "hydro_conventional.parquet",
+            "hydro_run_of_river.parquet",
+            "offshore_wind.parquet",
+            "onshore_wind.parquet",
             "regional_hydro_True.json",
             "regional_offshorewind_True.json",
             "regional_small_hydro_True.json",
             "regional_solar_photovoltaic_True.json",
             "regional_wind_True.json",
+            "solar_photovoltaic.parquet",
+            "manifest.json",
         ],
     },
 ]
@@ -443,7 +462,7 @@ DATA_SOURCES_FILENAME = "DATA_SOURCES.md"
 # Static explanation of data versioning, shared by the UI section and the
 # generated DATA_SOURCES.md.
 DATA_VERSIONING_NOTES = (
-    "Data releases are versioned by date (e.g. data_version 2026.08.14; "
+    "Data releases are versioned by date (e.g. data_version 2026.12.15; "
     "multiple releases on the same day get a suffix). Each file also carries its "
     "own element version recording when that data was last updated. Zenodo keeps "
     "every version of a deposit, and the release notes list files added, updated, "
@@ -9315,8 +9334,10 @@ def generate_data_settings():
         "\n"
         "# weather_year: 2012\n"
         "#   Weather year(s) used for renewable profiles and demand.\n"
-        "#   Single int or list of ints (e.g. [2012, 2013]). More years\n"
-        "#   = more hourly rows, more memory, and slower runs.\n"
+        "#   Single int or list of ints (e.g. [2012, 2013]). Available\n"
+        "#   years are 2007-2013 and 2016-2023 (no 2014 or 2015). If unset,\n"
+        "#   PowerGenome uses all 15 years. More years = more hourly rows,\n"
+        "#   more memory, and slower runs.\n"
         "# clustering_n_jobs: 4\n"
         "#   Parallel jobs for new-build renewable profile clustering.\n"
         "#   Higher = faster, but more memory (each job loads its own data).\n"
@@ -10708,19 +10729,13 @@ def on_download_all_settings(event):
         # Bundle the input-data download instructions so they travel with settings.
         data_sources = render_data_sources_md() + (
             "\n## ReEDS zone inputs\n\n"
-            "Use the combined PowerGenome-data inputs from "
-            "[PR #41](https://github.com/gschivley/PowerGenome-data/pull/41) or a release "
-            "that includes them. See data.yml for the zone_set filters on plant assignments, "
-            "hourly demand, transmission constraints, fuel prices, distributed PV, and "
-            "regional cost multipliers. The z134-only Zenodo core files listed above "
-            "predate those filters.\n"
+            "See data.yml for the zone_set filters on plant assignments, hourly "
+            "demand, transmission constraints, fuel prices, distributed PV, and "
+            "regional cost multipliers. The Zenodo releases listed above (data "
+            "version 2026.12.15 or later) include the zone_set column for both "
+            "z134 and z90, and the existing resource groups cover both zone sets. "
+            "Older z134-only downloads predate those filters.\n"
         )
-        if state.zone_set == "z90":
-            data_sources += (
-                "\n## Inputs for ReEDS z90\n\n"
-                "The combined existing hydro groups cover both zone sets. "
-                "Existing wind and solar groups in the upstream bundle cover z134.\n"
-            )
         zipf.writestr(DATA_SOURCES_FILENAME, data_sources)
 
         # Write settings files in deterministic order, rejecting unsafe names.

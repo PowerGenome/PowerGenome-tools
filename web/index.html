@@ -3033,9 +3033,9 @@
                 </div>
 
                 <p class="status info">
-                    Generated settings use the combined zone-set inputs from
-                    <a href="https://github.com/gschivley/PowerGenome-data/pull/41">PowerGenome-data PR #41</a>
-                    or a release that includes them. The z134-only core download predates these inputs.
+                    Generated settings filter the PowerGenome-data inputs by <code>zone_set</code>.
+                    Use files generated with the 2026.12.15 release or later, which include both
+                    z134 and z90. Older z134-only downloads predate these inputs.
                 </p>
 
                 <div class="section">
@@ -3065,8 +3065,10 @@
                 <div class="tip">
                     💡 <strong>Tip:</strong> Two settings in the generated files affect
                     memory and runtime. <code>weather_year</code> in <code>data.yml</code>
-                    picks the weather year used for renewable profiles and demand; adding
-                    more years increases memory use and processing time.
+                    picks the weather year(s) used for renewable profiles and demand
+                    (2007&ndash;2013 and 2016&ndash;2023; there is no 2014 or 2015). It is
+                    commented out in the generated file, and if it stays unset PowerGenome uses
+                    all 15 years. Set one year, or a short list, to limit memory use and processing time.
                     <code>clustering_n_jobs</code> in <code>data.yml</code> parallelizes new-build
                     renewable profile clustering — more jobs run faster but use more memory.
                 </div>

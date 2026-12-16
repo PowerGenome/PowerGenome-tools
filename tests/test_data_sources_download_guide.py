@@ -205,11 +205,11 @@ class TestDataSourcesConfig:
         assert "RESOURCE_GROUPS" in by_id["resource_groups"]["settings_keys"]
 
     def test_core_deposit_files_match_manifest(self, cluster_app):
-        """The core deposit lists exactly the 15 files in the current manifest.
+        """The core deposit lists exactly the 19 files in the 2026.12.15.v1 record.
 
-        nerc_reserve_margins_vintage.json was removed on PowerGenome-data main
-        (commit 258e681); the assertion is intentional and must be updated if the
-        manifest's file set changes.
+        reserve_margins.csv was removed in 2026.12.15.v1 (nerc_reserve_margins.csv
+        replaces it), and four reference tables and manifest.json were added. The assertion is
+        intentional and must be updated if the manifest's file set changes.
         """
         by_id = {d["id"]: d for d in cluster_app.DATA_SOURCES}
         core_files = set(by_id["core"]["files"])
@@ -219,20 +219,25 @@ class TestDataSourcesConfig:
             "distributed_profiles.parquet",
             "dollar_year_adjustment.csv",
             "fuel_prices.parquet",
+            "generator_project_inventory.csv",
+            "manifest.json",
             "nerc_reserve_margins.csv",
             "operational_constraints_reeds.csv",
             "plant_region_map.csv",
             "reeds_generators_transformed.csv",
             "reeds_load_transformed.parquet",
+            "reeds_zone_counties.csv",
+            "reeds_zone_geography.csv",
             "regional_cost_multipliers.csv",
-            "reserve_margins.csv",
             "technology_costs_atb.parquet",
             "technology_heat_rates_nrelatb.csv",
             "transmission_capacity_reeds.csv",
+            "transmission_expansion_cost_reeds.csv",
         }
+        assert "reserve_margins.csv" not in core_files
 
     def test_profiles_deposit_files_match_manifest(self, cluster_app):
-        """The profiles deposit lists exactly the 6 files in its manifest.
+        """The profiles deposit lists exactly the 7 files in its Zenodo record.
 
         The profiles deposit ("PowerGenome Renewable Resource Profiles") gained
         a real file list; the assertion is intentional and must be updated if
@@ -240,18 +245,24 @@ class TestDataSourcesConfig:
         """
         by_id = {d["id"]: d for d in cluster_app.DATA_SOURCES}
         profiles_files = set(by_id["profiles"]["files"])
-        assert len(profiles_files) == 6
+        assert len(profiles_files) == 7
         assert profiles_files == {
-            "offshorewind_rev_profiles_20240801_tidy.parquet",
-            "offshorewind_site_mapping_20240801.parquet",
-            "onshorewind_rev_profiles_20240801_tidy.parquet",
-            "onshorewind_site_mapping_20240801.parquet",
-            "solar_rev_profiles_20240801_tidy.parquet",
-            "solar_site_mapping_20240801.parquet",
+            "offshorewind_rev_profiles_tidy.parquet",
+            "offshorewind_site_mapping.parquet",
+            "onshorewind_rev_profiles_tidy.parquet",
+            "onshorewind_site_mapping.parquet",
+            "solar_rev_profiles_tidy.parquet",
+            "solar_site_mapping.parquet",
+            "manifest.json",
         }
 
     def test_resource_groups_deposit_files_match_manifest(self, cluster_app):
-        """The resource_groups deposit lists exactly the 15 files in its manifest.
+        """The resource_groups deposit lists exactly the 16 files in its Zenodo record.
+
+        In 2026.12.15.v1 the profile files lost their dates and year ranges,
+        the hydro metadata split into conventional and run-of-river files, and
+        manifest.json was added. (existing_osw_profiles.csv, listed here before,
+        was not in the previous published record either.)
 
         The resource_groups deposit ("PowerGenome Existing Renewable Resource
         Groups") gained a real file list; the assertion is intentional and must
@@ -259,23 +270,24 @@ class TestDataSourcesConfig:
         """
         by_id = {d["id"]: d for d in cluster_app.DATA_SOURCES}
         resource_groups_files = set(by_id["resource_groups"]["files"])
-        assert len(resource_groups_files) == 15
+        assert len(resource_groups_files) == 16
         assert resource_groups_files == {
-            "existing_hydro_reeds_ba_metadata.csv",
+            "existing_hydro_conventional_reeds_ba_metadata.csv",
+            "existing_hydro_run_of_river_reeds_ba_metadata.csv",
             "existing_offshorewind_reeds_ba_metadata.csv",
-            "existing_onshore_wind_reeds_ba_profiles_20250513_tidy.parquet",
             "existing_onshorewind_reeds_ba_metadata.csv",
-            "existing_osw_profiles.csv",
-            "existing_osw_profiles_tidy.parquet",
             "existing_solar_reeds_ba_metadata.csv",
-            "existing_solar_reeds_ba_profiles_20250513_tidy.parquet",
-            "hydro_conventional_2007_2013.parquet",
-            "hydro_run_of_river_2007_2013.parquet",
+            "hydro_conventional.parquet",
+            "hydro_run_of_river.parquet",
+            "offshore_wind.parquet",
+            "onshore_wind.parquet",
             "regional_hydro_True.json",
             "regional_offshorewind_True.json",
             "regional_small_hydro_True.json",
             "regional_solar_photovoltaic_True.json",
             "regional_wind_True.json",
+            "solar_photovoltaic.parquet",
+            "manifest.json",
         }
 
     def test_deposit_urls_match_production_zenodo_records(self, cluster_app):
@@ -284,9 +296,9 @@ class TestDataSourcesConfig:
         assert {
             deposit_id: deposit["url"] for deposit_id, deposit in by_id.items()
         } == {
-            "core": "https://zenodo.org/records/22233228",
-            "resource_groups": "https://zenodo.org/records/22235662",
-            "profiles": "https://zenodo.org/records/22235855",
+            "core": "https://zenodo.org/records/25256662",
+            "resource_groups": "https://zenodo.org/records/25256713",
+            "profiles": "https://zenodo.org/records/25256813",
         }
 
     def test_record_id_matches_zenodo_url(self, cluster_app):
@@ -599,7 +611,7 @@ class TestRenderDataSourcesMd:
         """
         representatives = {
             "core": "reeds_generators_transformed.csv",
-            "profiles": "solar_rev_profiles_20240801_tidy.parquet",
+            "profiles": "solar_rev_profiles_tidy.parquet",
             "resource_groups": "regional_wind_True.json",
         }
         md = cluster_app.render_data_sources_md()
@@ -727,9 +739,9 @@ class TestRenderDataSourcesHtml:
         assert "<code>RESOURCE_GROUP_PROFILES</code>" in html
         assert "<code>RESOURCE_GROUPS</code>" in html
         for url in (
-            "https://zenodo.org/records/22233228",
-            "https://zenodo.org/records/22235662",
-            "https://zenodo.org/records/22235855",
+            "https://zenodo.org/records/25256662",
+            "https://zenodo.org/records/25256713",
+            "https://zenodo.org/records/25256813",
         ):
             assert url in html
 
@@ -996,6 +1008,31 @@ class TestDataSourcesMdInZip:
         assert content.startswith("# ")
         assert "Zenodo" in content
         assert "data_version" in content
+
+    @pytest.mark.parametrize("zone_set", ["z134", "z90"])
+    def test_zone_inputs_note_points_at_release(self, cluster_app, zone_set):
+        """The appended zone-input note names the release, not PR #41.
+
+        Both zone sets get the same note: the 2026.12.15 release covers z134
+        and z90 in the core tables and in the existing resource groups.
+        """
+        cluster_app.state.settings_yamls = {"model_definition.yml": "x: 1\n"}
+        cluster_app.state.emission_policies_df = None
+        cluster_app.state.resource_group_files = {}
+        cluster_app.state.zone_set = zone_set
+        calls = _capture_zip_download(cluster_app)
+
+        cluster_app.on_download_all_settings(None)
+
+        with _open_zip_from_calls(calls) as zf:
+            content = zf.read(cluster_app.DATA_SOURCES_FILENAME).decode()
+
+        assert "## ReEDS zone inputs" in content
+        assert "2026.12.15" in content
+        assert "existing resource groups cover both zone sets" in content
+        assert "PR #41" not in content
+        assert "pull/41" not in content
+        assert "Inputs for ReEDS z90" not in content
 
 
 # ---------------------------------------------------------------------------
