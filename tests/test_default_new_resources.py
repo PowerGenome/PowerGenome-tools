@@ -382,3 +382,64 @@ class TestNewResourcesListRendering:
 
         assert "capex_mw=1234.5" in container.innerHTML
         assert "background-color: #fff3cd;" in container.innerHTML
+
+
+# ---------------------------------------------------------------------------
+# Tests for tagging defaults with the newest ATB data year
+# ---------------------------------------------------------------------------
+
+
+def _full_atb_index(year):
+    """ATB index for *year* offering every default resource."""
+    idx = {}
+    for r in EXPECTED_ENTRIES:
+        idx.setdefault(r["technology"], {})[r["tech_detail"]] = ["Moderate"]
+    return {year: idx}
+
+
+class TestDefaultsUseNewestAtbYear:
+    def test_defaults_untagged_before_atb_loads(self, cluster_app):
+        cluster_app.state.atb_years = []
+        cluster_app.state.atb_index = {}
+        defaults = cluster_app._default_new_resources()
+        assert len(defaults) == 6
+        assert all(r["data_year"] is None for r in defaults)
+
+    def test_defaults_use_newest_year(self, cluster_app):
+        cluster_app.state.atb_years = [2023, 2024, 2025]
+        cluster_app.state.atb_index = _full_atb_index(2025)
+        defaults = cluster_app._default_new_resources()
+        assert len(defaults) == 6
+        assert all(r["data_year"] == 2025 for r in defaults)
+        # The template itself is never mutated.
+        assert all(r["data_year"] is None for r in cluster_app._DEFAULT_NEW_RESOURCES)
+
+    def test_defaults_missing_from_newest_year_are_dropped(self, cluster_app):
+        index = _full_atb_index(2026)
+        del index[2026]["Nuclear"]
+        cluster_app.state.atb_years = [2025, 2026]
+        cluster_app.state.atb_index = index
+        defaults = cluster_app._default_new_resources()
+        assert [r["technology"] for r in defaults].count("Nuclear") == 0
+        assert len(defaults) == 5
+        assert all(r["data_year"] == 2026 for r in defaults)
+
+    def test_startup_defaults_are_retagged_after_atb_load(self, cluster_app):
+        cluster_app.state.new_resources = [
+            dict(r) for r in cluster_app._DEFAULT_NEW_RESOURCES
+        ]
+        cluster_app.state.modified_new_resources = {}
+        cluster_app.state.atb_years = [2024, 2025]
+        cluster_app.state.atb_index = _full_atb_index(2025)
+        cluster_app._apply_latest_atb_year_to_default_resources()
+        assert len(cluster_app.state.new_resources) == 6
+        assert all(r["data_year"] == 2025 for r in cluster_app.state.new_resources)
+
+    def test_tagged_resources_are_left_alone(self, cluster_app):
+        imported = [{**EXPECTED_ENTRIES[0], "data_year": 2024}]
+        cluster_app.state.new_resources = [dict(r) for r in imported]
+        cluster_app.state.modified_new_resources = {}
+        cluster_app.state.atb_years = [2024, 2025]
+        cluster_app.state.atb_index = _full_atb_index(2025)
+        cluster_app._apply_latest_atb_year_to_default_resources()
+        assert cluster_app.state.new_resources == imported

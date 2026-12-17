@@ -9,11 +9,14 @@ async function triggerAtbYearConflict(newResources: NewResourcesTab) {
     const page = newResources.currentPage();
 
     const yearSelect = page.locator('#atbYearSelect');
-    const yearOptions = await yearSelect.locator('option').evaluateAll((options) =>
-        options
+    // Default resources use the newest ATB data year, so any older year conflicts.
+    const yearOptions = await yearSelect.locator('option').evaluateAll((options) => {
+        const values = options
             .map((option) => (option as HTMLOptionElement).value)
-            .filter((value) => value && value !== '2024')
-    );
+            .filter((value) => /^\d+$/.test(value));
+        const latest = String(Math.max(...values.map(Number)));
+        return values.filter((value) => value !== latest);
+    });
 
     test.skip(yearOptions.length === 0, 'ATB index only exposes one data year in this environment.');
 

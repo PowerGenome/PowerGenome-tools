@@ -1914,16 +1914,21 @@ class TestAtbYearConstraint:
         assert "success" in status_el.className
 
     # ------------------------------------------------------------------
-    # 9. _DEFAULT_NEW_RESOURCES all carry data_year == 2024
+    # 9. Default resources carry the newest ATB data_year
     # ------------------------------------------------------------------
 
     def test_default_resources_have_data_year(self, cluster_app):
-        """Every entry in _DEFAULT_NEW_RESOURCES must specify data_year == 2024."""
-        defaults = cluster_app._DEFAULT_NEW_RESOURCES
+        """Default resources must be tagged with the newest ATB data year."""
+        cluster_app.state.atb_years = [2023, 2024, 2025]
+        index = {}
+        for r in cluster_app._DEFAULT_NEW_RESOURCES:
+            index.setdefault(r["technology"], {})[r["tech_detail"]] = [r["cost_case"]]
+        cluster_app.state.atb_index = {2025: index}
 
-        assert len(defaults) > 0, "_DEFAULT_NEW_RESOURCES must not be empty"
+        defaults = cluster_app._default_new_resources()
+
+        assert len(defaults) == len(cluster_app._DEFAULT_NEW_RESOURCES)
         for entry in defaults:
-            assert "data_year" in entry, f"Entry {entry!r} is missing 'data_year'"
             assert (
-                entry["data_year"] == 2024
-            ), f"Expected data_year=2024, got {entry['data_year']!r} in {entry!r}"
+                entry["data_year"] == 2025
+            ), f"Expected data_year=2025, got {entry['data_year']!r} in {entry!r}"

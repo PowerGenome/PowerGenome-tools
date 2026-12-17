@@ -95,8 +95,10 @@ _BATTERY_DEFAULT_VAR_OM_IN = 0.15
 # ATB does not include a WACC for batteries; use this default value (real).
 _BATTERY_DEFAULT_WACC = 0.05
 
-# Default new-build resources (ATB 2024, planning_year="all").
-# Sizes are taken from web/data/atb_size.json where available.
+# Default new-build resources (planning_year="all").
+# Sizes are taken from web/data/atb_size.json where available. ``data_year`` is
+# a placeholder: _default_new_resources() fills in the newest ATB data year once
+# the ATB index has loaded.
 _DEFAULT_NEW_RESOURCES = [
     {
         "technology": "NaturalGas",
@@ -104,7 +106,7 @@ _DEFAULT_NEW_RESOURCES = [
         "cost_case": "Moderate",
         "size_mw": 992,
         "planning_year": "all",
-        "data_year": 2024,
+        "data_year": None,
     },
     {
         "technology": "NaturalGas",
@@ -112,7 +114,7 @@ _DEFAULT_NEW_RESOURCES = [
         "cost_case": "Moderate",
         "size_mw": 233,
         "planning_year": "all",
-        "data_year": 2024,
+        "data_year": None,
     },
     {
         "technology": "LandbasedWind",
@@ -120,7 +122,7 @@ _DEFAULT_NEW_RESOURCES = [
         "cost_case": "Moderate",
         "size_mw": 200,
         "planning_year": "all",
-        "data_year": 2024,
+        "data_year": None,
     },
     {
         "technology": "UtilityPV",
@@ -128,7 +130,7 @@ _DEFAULT_NEW_RESOURCES = [
         "cost_case": "Moderate",
         "size_mw": 100,
         "planning_year": "all",
-        "data_year": 2024,
+        "data_year": None,
     },
     {
         "technology": "Utility-Scale Battery Storage",
@@ -139,7 +141,7 @@ _DEFAULT_NEW_RESOURCES = [
         "variable_o_m_mwh_in": _BATTERY_DEFAULT_VAR_OM_IN,
         "wacc_real": _BATTERY_DEFAULT_WACC,
         "planning_year": "all",
-        "data_year": 2024,
+        "data_year": None,
     },
     {
         "technology": "Nuclear",
@@ -147,7 +149,7 @@ _DEFAULT_NEW_RESOURCES = [
         "cost_case": "Moderate",
         "size_mw": 1000,
         "planning_year": "all",
-        "data_year": 2024,
+        "data_year": None,
     },
 ]
 
@@ -4022,6 +4024,7 @@ async def load_atb_options():
         }
         if not normalized:
             state.atb_load_error = "The ATB index contains no resource options."
+        _apply_latest_atb_year_to_default_resources()
     except Exception as exc:
         state.atb_options = []
         state.atb_index = {}
@@ -4031,6 +4034,43 @@ async def load_atb_options():
             "If the problem persists, regenerate data/atb_options.parquet."
         )
         print(f"ATB index load failed: {exc}")
+
+
+def _default_new_resources():
+    """Return fresh copies of the default new resources on the newest ATB year.
+
+    Each default is tagged with the newest ``data_year`` in the loaded ATB
+    index. Defaults that the newest year does not offer are left out, so every
+    default can be priced from that year. Before the index loads (or when it
+    is empty) the defaults are returned untagged.
+    """
+    years = state.atb_years
+    if not years:
+        return [dict(r) for r in _DEFAULT_NEW_RESOURCES]
+    latest_year = max(years)
+    available = state.atb_index.get(latest_year, {})
+    defaults = []
+    for r in _DEFAULT_NEW_RESOURCES:
+        cases = available.get(r["technology"], {}).get(r["tech_detail"], [])
+        if r["cost_case"] in cases:
+            defaults.append({**r, "data_year": latest_year})
+    return defaults
+
+
+def _apply_latest_atb_year_to_default_resources():
+    """Retag the untouched startup defaults with the newest ATB data year.
+
+    Runs after the ATB index loads. Only acts while every selected resource is
+    still an untagged startup default, so resources the user added or imported
+    are never changed.
+    """
+    if state.modified_new_resources:
+        return
+    if not state.new_resources or any(
+        r.get("data_year") is not None for r in state.new_resources
+    ):
+        return
+    state.new_resources = _default_new_resources()
 
 
 def _build_atb_chart_data(records, data_year, technology, cost_case, metric):
@@ -5768,7 +5808,7 @@ def delete_all_new_resources(event=None):
 
 def reset_new_resources_for_tests():
     """Restore Step 4 to a deterministic baseline for shared Playwright pages."""
-    state.new_resources = [dict(r) for r in _DEFAULT_NEW_RESOURCES]
+    state.new_resources = _default_new_resources()
     state.modified_new_resources.clear()
     if (
         hasattr(state, "ccs_disposal_cost_map")
