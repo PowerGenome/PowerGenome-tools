@@ -63,6 +63,12 @@ def main(
     spread_weight: float = typer.Option(
         0.5, help="Weight on matching the spread across years, 0-1, in subset scores"
     ),
+    require: Optional[list[int]] = typer.Option(
+        None, "--require", help="Years every set must include (repeat the option)"
+    ),
+    robustness: bool = typer.Option(
+        True, help="Also score every set across spread and recent-year weights"
+    ),
     output: Path = typer.Option(Path("weather_year_selection"), help="Output folder"),
     data_dir: Path = typer.Option(DATA_DIR, help="Folder with the weather-year inputs"),
 ):
@@ -88,6 +94,8 @@ def main(
         solar_share=solar_share,
         recent_weight=recent_weight,
         spread_weight=spread_weight,
+        required=require,
+        check_robustness=robustness,
     )
 
     output.mkdir(parents=True, exist_ok=True)
@@ -98,9 +106,11 @@ def main(
     typer.echo(f"Wrote {output}/ (summary.md and CSVs)")
     for n, g in sel.subsets.groupby("n_years"):
         best = g.sort_values("rank").iloc[0]["weather_years"]
-        label = "most typical year" if n == 1 else f"best {n}-year set"
-        typer.echo(f"# {label}")
+        typer.echo(f"# {wy.set_label(n, sel.required).lower()}")
         typer.echo(wy.weather_year_setting(best))
+    for r in wy.robust_picks(sel).itertuples():
+        typer.echo(f"# most robust {r.n_years}-year set")
+        typer.echo(wy.weather_year_setting(r.weather_years))
 
 
 if __name__ == "__main__":

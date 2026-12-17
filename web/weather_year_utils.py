@@ -13,10 +13,15 @@ Method, ported from the WECC z90 reference analysis:
   of daily values are standardized against the mean and standard deviation across
   years. A variable's score is the RMS over those features; a region's score is the
   mean over variables. Lower is more typical.
-* Subsets: a set of years is scored on how well its pooled features match the
-  all-year climatology, both the mean and the spread across years.
+* Subsets: a set of two or more years is scored on how well its pooled features
+  match the all-year climatology, both the mean and the spread across years. A
+  single year scores its typicality, so the ranking and the sets agree.
+* Robustness: optionally, every set is scored under a grid of spread and recent-year
+  weights; the most robust set has the smallest worst-case regret.
 * Events: event-day thresholds are pooled across all years for each region; event
-  days separated by at most one day count as one independent event.
+  days separated by at most one day count as one independent event. Constant series
+  (no wind or solar) have no events. Event coverage averages, over event types, the
+  demand-weighted share of each type's days that falls in a set's years.
 """
 
 from __future__ import annotations
@@ -49,6 +54,21 @@ WEEK_METRICS = {
     "7-day mean net load after hydro": ("netload_after_hydro_mw", "mean"),
 }
 HYDRO_EVENT = "Hydro lull (30-day generation <= 80% of normal)"
+EVENT_KEYS = {
+    "Heat (daily mean temp >= p99)": "heat",
+    "Cold (daily mean temp <= p1)": "cold",
+    "High demand (daily peak >= p99)": "high_demand",
+    "Wind lull (3-day wind CF <= p1)": "wind_lull",
+    "Solar lull (3-day solar CF <= p1)": "solar_lull",
+    "VRE drought (3-day wind+solar output <= p1)": "vre_drought",
+    "High net load, peak (daily peak >= p99)": "netload_peak",
+    "High net load, 3-day energy (>= p99)": "netload_3day",
+    HYDRO_EVENT: "hydro_lull",
+}
+NEAR_TIE = 0.02
+ROBUST_WITHIN = 0.05
+ROBUST_SPREAD_WEIGHTS = (0.25, 0.5, 0.75)
+ROBUST_RECENT_WEIGHTS = (1.0, 2.0, 4.0)
 
 
 # ---------------------------------------------------------------------------
@@ -475,9 +495,10 @@ def anomaly_blocks(rd: RegionData, years, recent_weight=1.0, variables=None):
     return blocks
 
 
-def typicality(rd: RegionData, years, recent_weight=1.0) -> pd.DataFrame:
+def typicality(rd: RegionData, years, recent_weight=1.0, blocks=None) -> pd.DataFrame:
     """Per region and year: score for each variable, ``all`` and ``no_temp``."""
-    blocks = anomaly_blocks(rd, years, recent_weight)
+    if blocks is None:
+        blocks = anomaly_blocks(rd, years, recent_weight)
     rows = []
     for region in rd.all_regions:
         per_var = {
@@ -485,7 +506,9 @@ def typicality(rd: RegionData, years, recent_weight=1.0) -> pd.DataFrame:
             for var in VARIABLES
             if (region, var) in blocks
         }
-        frame = pd.DataFrame(per_var).reindex(columns=list(VARIABLES))
+        frame = pd.DataFrame(per_var, index=pd.Index(years)).reindex(
+            columns=list(VARIABLES)
+        )
         frame["all"] = frame.mean(axis=1)
         frame["no_temp"] = frame.drop(columns=["temp_mean_c", "all"]).mean(axis=1)
         rows.append(frame.assign(region=region).rename_axis("year").reset_index())
@@ -514,18 +537,19 @@ def rank_years(scores: pd.DataFrame, rd: RegionData) -> pd.DataFrame:
     system = scores[scores["region"] == SYSTEM].set_index("year")["all"]
     if not system.empty:
         ranked["system_score"] = ranked["year"].map(system)
-    ranked = ranked.sort_values("score").reset_index(drop=True)
+    ranked = ranked.sort_values(["score", "year"], kind="stable").reset_index(drop=True)
     ranked.insert(0, "rank", np.arange(1, len(ranked) + 1))
     return ranked
 
 
-def anomaly_matrix(rd: RegionData, years, recent_weight=1.0):
+def anomaly_matrix(rd: RegionData, years, recent_weight=1.0, blocks=None):
     """Years x features matrix whose squared row sum is the weighted mean square.
 
     Each model region counts in proportion to its mean demand, each of its variables
     equally, and each variable's features equally.
     """
-    blocks = anomaly_blocks(rd, years, recent_weight)
+    if blocks is None:
+        blocks = anomaly_blocks(rd, years, recent_weight)
     w = rd.weights / rd.weights.sum()
     parts = []
     for region in rd.regions:
@@ -537,6 +561,109 @@ def anomaly_matrix(rd: RegionData, years, recent_weight=1.0):
     return np.concatenate(parts, axis=1)
 
 
+def set_score(mean_error, spread_error, spread_weight):
+    """Score of a set of two or more years from its mean and spread errors."""
+    return np.sqrt(
+        (1 - spread_weight) * np.asarray(mean_error) ** 2
+        + spread_weight * np.asarray(spread_error) ** 2
+    )
+
+
+def score_sets(
+    rd: RegionData,
+    years,
+    candidates=None,
+    sizes=(1, 2, 3),
+    spread_weight=0.5,
+    recent_weight=1.0,
+    blocks=None,
+) -> pd.DataFrame:
+    """Score every combination of candidate years, one row per set.
+
+    A single year scores its typicality (the demand-weighted mean over model regions
+    of each region's mean per-variable score), the same number as the single-year
+    ranking; one year has no spread across years, so the spread weight does not
+    apply. Sets of two or more years score
+    ``sqrt((1 - w) * mean_error**2 + w * spread_error**2)``, where ``mean_error`` is
+    the RMS difference between the set's mean features and the climatology and
+    ``spread_error`` compares the set's spread across years with the full record's.
+    """
+    years = sorted(years)
+    candidates = sorted(candidates or years)
+    if blocks is None:
+        blocks = anomaly_blocks(rd, years, recent_weight)
+    pos = {y: i for i, y in enumerate(years)}
+    cand_idx = np.array([pos[y] for y in candidates])
+    frames = []
+    if 1 in sizes:
+        ranking = rank_years(typicality(rd, years, blocks=blocks), rd)
+        ranking = ranking[ranking["year"].isin(candidates)].sort_values("year")
+        frames.append(
+            pd.DataFrame(
+                {
+                    "n_years": 1,
+                    "weather_years": [(int(y),) for y in ranking["year"]],
+                    "score": ranking["score"].to_numpy(),
+                    "mean_error": np.nan,
+                    "spread_error": np.nan,
+                }
+            )
+        )
+    multi = [n for n in sizes if 1 < n <= len(candidates)]
+    if multi:
+        A = anomaly_matrix(rd, years, blocks=blocks)
+        yw = year_weights(years, recent_weight).to_numpy()
+        center = yw @ A
+        hist_spread = np.sqrt(yw @ (A - center) ** 2)
+        for n in multi:
+            combos = cand_idx[np.array(list(combinations(range(len(candidates)), n)))]
+            mean_err = np.empty(len(combos))
+            spread_err = np.empty(len(combos))
+            for start in range(0, len(combos), 256):
+                sel = A[combos[start : start + 256]]
+                mean_err[start : start + 256] = np.sqrt(
+                    ((sel.mean(axis=1) - center) ** 2).sum(axis=1)
+                )
+                spread_err[start : start + 256] = np.sqrt(
+                    ((sel.std(axis=1) - hist_spread) ** 2).sum(axis=1)
+                )
+            frames.append(
+                pd.DataFrame(
+                    {
+                        "n_years": n,
+                        "weather_years": [
+                            tuple(years[j] for j in combo) for combo in combos
+                        ],
+                        "score": set_score(mean_err, spread_err, spread_weight),
+                        "mean_error": mean_err,
+                        "spread_error": spread_err,
+                    }
+                )
+            )
+    if not frames:
+        return pd.DataFrame(
+            columns=["n_years", "weather_years", "score", "mean_error", "spread_error"]
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def _rank_within_size(frame: pd.DataFrame) -> pd.DataFrame:
+    """Sort by size, then score, then years (for deterministic ties); add ``rank``."""
+    out = frame.assign(_key=frame["weather_years"].apply(tuple))
+    out = out.sort_values(["n_years", "score", "_key"], kind="stable").drop(
+        columns="_key"
+    )
+    out["rank"] = out.groupby("n_years").cumcount() + 1
+    return out.reset_index(drop=True)
+
+
+def _with_required(frame: pd.DataFrame, required) -> pd.DataFrame:
+    required = set(required or ())
+    if not required:
+        return frame
+    return frame[frame["weather_years"].apply(lambda ys: required <= set(ys))]
+
+
 def best_subsets(
     rd: RegionData,
     years,
@@ -545,52 +672,136 @@ def best_subsets(
     top=5,
     spread_weight=0.5,
     recent_weight=1.0,
+    required=None,
+    blocks=None,
+    scored=None,
 ) -> pd.DataFrame:
-    """Score every combination of candidate years against the all-year climatology.
+    """The ``top`` sets of each size, ranked by score (see :func:`score_sets`).
 
-    ``mean_error`` is the RMS difference between the subset's mean features and the
-    climatology; ``spread_error`` compares the subset's spread across years with the
-    full record's. ``score`` = sqrt((1 - w) * mean_error**2 + w * spread_error**2).
+    With ``required`` years, only sets containing all of them are ranked, and
+    ``vs_unconstrained`` gives each set's score relative to the best set of the same
+    size without the requirement (0.042 = 4.2% worse).
     """
-    years = sorted(years)
-    candidates = sorted(candidates or years)
-    A = anomaly_matrix(rd, years, recent_weight)
-    yw = year_weights(years, recent_weight).to_numpy()
-    center = yw @ A
-    hist_spread = np.sqrt(yw @ (A - center) ** 2)
-    pos = {y: i for i, y in enumerate(years)}
-    cand_idx = np.array([pos[y] for y in candidates])
-    rows = []
-    for n in sizes:
-        if n > len(candidates):
-            continue
-        combos = cand_idx[np.array(list(combinations(range(len(candidates)), n)))]
-        mean_err = np.empty(len(combos))
-        spread_err = np.empty(len(combos))
-        for start in range(0, len(combos), 256):
-            sel = A[combos[start : start + 256]]
-            mean_err[start : start + 256] = np.sqrt(
-                ((sel.mean(axis=1) - center) ** 2).sum(axis=1)
-            )
-            spread_err[start : start + 256] = np.sqrt(
-                ((sel.std(axis=1) - hist_spread) ** 2).sum(axis=1)
-            )
-        score = np.sqrt(
-            (1 - spread_weight) * mean_err**2 + spread_weight * spread_err**2
+    if scored is None:
+        scored = score_sets(
+            rd, years, candidates, sizes, spread_weight, recent_weight, blocks
         )
-        order = np.argsort(score, kind="stable")[:top]
-        for rank, i in enumerate(order, 1):
-            rows.append(
+    ranked = _rank_within_size(_with_required(scored, required))
+    if required:
+        best_free = scored.groupby("n_years")["score"].min()
+        ranked["vs_unconstrained"] = (
+            ranked["score"] / ranked["n_years"].map(best_free) - 1
+        )
+    out = ranked[ranked["rank"] <= top].reset_index(drop=True)
+    out["weather_years"] = out["weather_years"].apply(list)
+    return out
+
+
+def near_ties(scored: pd.DataFrame, required=None, within=NEAR_TIE) -> dict[int, int]:
+    """For each size, how many other sets score within ``within`` of the best."""
+    frame = _with_required(scored, required)
+    out = {}
+    for n, g in frame.groupby("n_years"):
+        best = g["score"].min()
+        out[int(n)] = int((g["score"] <= best * (1 + within)).sum() - 1)
+    return out
+
+
+def robustness(
+    rd: RegionData,
+    years,
+    candidates=None,
+    sizes=(1, 2, 3),
+    required=None,
+    spread_weights=ROBUST_SPREAD_WEIGHTS,
+    recent_weights=ROBUST_RECENT_WEIGHTS,
+    default=(0.5, 1.0),
+    blocks_cache=None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Score every eligible set under each combination of spread and recent weight.
+
+    Returns ``(summary, scores)``. ``scores`` has one row per set and one column per
+    setting. In each setting a set's regret is its score over the best score of the
+    same size, minus 1. ``summary`` gives each set's mean and maximum regret, how
+    many settings it wins (ties count), the share of settings where it is within 5%
+    of the best, and its rank under ``default`` (spread weight, recent weight).
+    Single years have no spread, so only the recent weights vary for them. Rows are
+    sorted by maximum regret, then mean regret, then years.
+    """
+    blocks_cache = {} if blocks_cache is None else blocks_cache
+    columns = {}
+    base = None
+    for rw in recent_weights:
+        if rw not in blocks_cache:
+            blocks_cache[rw] = anomaly_blocks(rd, years, rw)
+        scored = score_sets(
+            rd, years, candidates, sizes, 0.5, rw, blocks=blocks_cache[rw]
+        )
+        scored = _with_required(scored, required).reset_index(drop=True)
+        if base is None:
+            base = scored[["n_years", "weather_years"]]
+        single = scored["n_years"] == 1
+        for sw in spread_weights:
+            score = set_score(scored["mean_error"], scored["spread_error"], sw)
+            columns[f"spread {sw:g}, recent {rw:g}x"] = np.where(
+                single, scored["score"], score
+            )
+    scores = pd.concat([base, pd.DataFrame(columns)], axis=1)
+    setting_cols = list(columns)
+    default_col = f"spread {default[0]:g}, recent {default[1]:g}x"
+    if default_col not in columns:
+        bl = blocks_cache.get(default[1])
+        if bl is None:
+            bl = blocks_cache[default[1]] = anomaly_blocks(rd, years, default[1])
+        d = _with_required(
+            score_sets(rd, years, candidates, sizes, default[0], default[1], bl),
+            required,
+        ).reset_index(drop=True)
+        default_score = d["score"].to_numpy()
+    else:
+        default_score = scores[default_col].to_numpy()
+    rows = []
+    for n, g in scores.groupby("n_years"):
+        values = g[setting_cols].to_numpy(dtype=float)
+        if n == 1:  # spread weight does not change single-year scores
+            keep = [
+                i
+                for i, c in enumerate(setting_cols)
+                if c.startswith(f"spread {spread_weights[0]:g},")
+            ]
+            values = values[:, keep]
+        best = values.min(axis=0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            regret = np.where(
+                best > 0,
+                values / best - 1,
+                np.where(values <= best, 0.0, np.inf),
+            )
+        d = default_score[g.index]
+        default_rank = pd.Series(d).rank(method="min").astype(int).to_numpy()
+        rows.append(
+            pd.DataFrame(
                 {
                     "n_years": n,
-                    "rank": rank,
-                    "weather_years": [years[j] for j in combos[i]],
-                    "score": score[i],
-                    "mean_error": mean_err[i],
-                    "spread_error": spread_err[i],
+                    "weather_years": g["weather_years"].to_numpy(),
+                    "mean_regret": regret.mean(axis=1),
+                    "max_regret": regret.max(axis=1),
+                    "settings_won": (regret <= 1e-12).sum(axis=1),
+                    "settings": regret.shape[1],
+                    "share_within_5pct": (regret <= ROBUST_WITHIN).mean(axis=1),
+                    "default_rank": default_rank,
                 }
             )
-    return pd.DataFrame(rows)
+        )
+    summary = pd.concat(rows, ignore_index=True)
+    summary = summary.assign(_key=summary["weather_years"].apply(tuple))
+    summary = summary.sort_values(
+        ["n_years", "max_regret", "mean_regret", "_key"], kind="stable"
+    ).drop(columns="_key")
+    summary["robust_rank"] = summary.groupby("n_years").cumcount() + 1
+    summary["weather_years"] = summary["weather_years"].apply(list)
+    scores["weather_years"] = scores["weather_years"].apply(list)
+    return summary.reset_index(drop=True), scores
 
 
 # ---------------------------------------------------------------------------
@@ -637,26 +848,26 @@ def event_flags(rd: RegionData, region: str) -> dict[str, pd.Series]:
         for k in ("wind_cf", "solar_cf", "vre_output_frac", "netload_mean_mw")
     }
 
-    def high(s):
-        return s >= s.quantile(PCT)
-
-    def low(s):
-        return s <= s.quantile(1 - PCT)
-
-    flags = {
-        "Heat (daily mean temp >= p99)": high(d["temp_mean_c"]),
-        "Cold (daily mean temp <= p1)": low(d["temp_mean_c"]),
-        "High demand (daily peak >= p99)": high(d["demand_peak_mw"]),
-        "Wind lull (3-day wind CF <= p1)": low(r3["wind_cf"]),
-        "Solar lull (3-day solar CF <= p1)": low(r3["solar_cf"]),
-        "VRE drought (3-day wind+solar output <= p1)": low(r3["vre_output_frac"]),
-        "High net load, peak (daily peak >= p99)": high(d["netload_peak_mw"]),
-        "High net load, 3-day energy (>= p99)": high(r3["netload_mean_mw"]),
+    tests = {
+        "Heat (daily mean temp >= p99)": (d["temp_mean_c"], "high"),
+        "Cold (daily mean temp <= p1)": (d["temp_mean_c"], "low"),
+        "High demand (daily peak >= p99)": (d["demand_peak_mw"], "high"),
+        "Wind lull (3-day wind CF <= p1)": (r3["wind_cf"], "low"),
+        "Solar lull (3-day solar CF <= p1)": (r3["solar_cf"], "low"),
+        "VRE drought (3-day wind+solar output <= p1)": (r3["vre_output_frac"], "low"),
+        "High net load, peak (daily peak >= p99)": (d["netload_peak_mw"], "high"),
+        "High net load, 3-day energy (>= p99)": (r3["netload_mean_mw"], "high"),
     }
-    if d["wind_cf"].isna().all():
-        flags.pop("Wind lull (3-day wind CF <= p1)")
-    if d["solar_cf"].isna().all():
-        flags.pop("Solar lull (3-day solar CF <= p1)")
+    flags = {}
+    for event, (series, side) in tests.items():
+        # A constant series (no wind, no solar, or both shares at zero) has no
+        # extremes: an inclusive percentile test would flag every day.
+        if series.dropna().nunique() <= 1:
+            continue
+        if side == "high":
+            flags[event] = series >= series.quantile(PCT)
+        else:
+            flags[event] = series <= series.quantile(1 - PCT)
     if d["hydro_mw"].sum() > 0:
         flags[HYDRO_EVENT] = hydro_ratio(d["hydro_mw"]) <= HYDRO_LULL_RATIO
     return {k: v.fillna(False).astype(bool) for k, v in flags.items()}
@@ -828,19 +1039,55 @@ class Selection:
     hydro: pd.DataFrame
     temperature: pd.DataFrame
     settings: dict
+    required: list[int] = field(default_factory=list)
+    near_ties: dict[int, int] = field(default_factory=dict)
+    robustness: pd.DataFrame = field(default_factory=pd.DataFrame)
+    robustness_scores: pd.DataFrame = field(default_factory=pd.DataFrame)
+    messages: list[str] = field(default_factory=list)
+
+
+def event_coverage(events: pd.DataFrame, rd: RegionData, sets) -> pd.DataFrame:
+    """Share of each event type's historical days that falls in each set's years.
+
+    For each model region and event type, the share is the set's event days over all
+    event days. Regions are weighted by mean demand among those with that event type;
+    ``event_coverage`` is the equal-weight mean over event types, so frequent types
+    such as month-long hydro lulls don't dominate. Columns ``coverage_<type>`` give
+    each type's share.
+    """
+    model = events[events["region"].isin(rd.regions) & (events["event_days"] > 0)]
+    keys = [k for k in EVENT_KEYS if k in set(model["event"])]
+    if not keys:
+        return pd.DataFrame({"event_coverage": np.nan}, index=pd.RangeIndex(len(sets)))
+    cube = model.pivot_table(
+        index=["event", "region"], columns="year", values="event_days", aggfunc="sum"
+    ).fillna(0.0)
+    totals = cube.sum(axis=1)
+    weights = rd.weights.reindex(cube.index.get_level_values("region")).to_numpy()
+    shares = cube.div(totals, axis=0)
+    out = {}
+    for event in keys:
+        mask = (cube.index.get_level_values("event") == event) & (totals > 0).to_numpy()
+        sub = shares[mask]
+        w = weights[mask] / weights[mask].sum()
+        out[f"coverage_{EVENT_KEYS[event]}"] = [
+            float(w @ sub.reindex(columns=list(ys), fill_value=0.0).sum(axis=1))
+            for ys in sets
+        ]
+    frame = pd.DataFrame(out)
+    frame.insert(0, "event_coverage", frame.mean(axis=1))
+    return frame
 
 
 def flag_subset_extremes(subsets, weeks, events, rd: RegionData):
-    """Which of the worst weeks and how many event days each subset contains."""
+    """Which of the worst weeks each set contains, and its event coverage."""
     focus = SYSTEM if SYSTEM in rd.all_regions else rd.regions[0]
     worst = weeks[weeks["rank"] == 1]
     sys_worst = worst[worst["region"] == focus].set_index("metric")["year"]
     region_worst = worst[
         (worst["region"].isin(rd.regions)) & (worst["metric"] == "7-day mean net load")
     ]
-    model_events = events[events["region"].isin(rd.regions)]
-    total_days = model_events["event_days"].sum()
-    out = subsets.copy()
+    out = subsets.reset_index(drop=True).copy()
     for metric in WEEK_METRICS:
         col = "has_worst_" + metric.replace("7-day ", "").replace(" ", "_")
         if metric in sys_worst:
@@ -850,15 +1097,8 @@ def flag_subset_extremes(subsets, weeks, events, rd: RegionData):
     out["regions_with_worst_week"] = out["weather_years"].apply(
         lambda ys: f"{region_worst['year'].isin(ys).sum()}/{len(region_worst)}"
     )
-    out["event_day_share"] = out["weather_years"].apply(
-        lambda ys: (
-            model_events.loc[model_events["year"].isin(ys), "event_days"].sum()
-            / total_days
-            if total_days
-            else np.nan
-        )
-    )
-    return out
+    coverage = event_coverage(events, rd, list(out["weather_years"]))
+    return pd.concat([out, coverage], axis=1)
 
 
 def select_weather_years(
@@ -871,7 +1111,17 @@ def select_weather_years(
     recent_weight=1.0,
     spread_weight=0.5,
     top=5,
+    required=None,
+    check_robustness=False,
 ) -> Selection:
+    """Rank years and sets of years for the model regions.
+
+    ``years`` limits the candidates; every year still counts in the climatology.
+    ``required`` years must be in every set; sizes smaller than the number of
+    required years are skipped. ``check_robustness`` also scores every eligible set
+    under each combination of :data:`ROBUST_SPREAD_WEIGHTS` and
+    :data:`ROBUST_RECENT_WEIGHTS` (see :func:`robustness`).
+    """
     rd = aggregate_regions(data, region_map, wind_share, solar_share)
     all_years = sorted(set(rd.daily["demand_mean_mw"].index.year))
     candidates = sorted(years) if years else all_years
@@ -880,16 +1130,60 @@ def select_weather_years(
         raise ValueError(f"Years {bad} are not in the data ({all_years})")
     if max(sizes) > 4:
         raise ValueError("Subset sizes above 4 are not supported")
-    scores = typicality(rd, all_years, recent_weight)
+    required = sorted(set(int(y) for y in (required or ())))
+    outside = sorted(set(required) - set(candidates))
+    if outside:
+        raise ValueError(
+            f"Must-include years {_fmt_years(outside)} are not among the candidate years"
+        )
+    messages = []
+    feasible = tuple(n for n in sizes if n >= len(required))
+    if len(feasible) < len(sizes):
+        skipped = [n for n in sizes if n < len(required)]
+        messages.append(
+            f"Sets of {_fmt_years(skipped)} year(s) are skipped: they can't hold all "
+            f"{len(required)} must-include years."
+        )
+    if not feasible:
+        raise ValueError(
+            f"{len(required)} must-include years don't fit in sets of at most "
+            f"{max(sizes)} years"
+        )
+    blocks_cache = {recent_weight: anomaly_blocks(rd, all_years, recent_weight)}
+    scores = typicality(rd, all_years, blocks=blocks_cache[recent_weight])
     ranking = rank_years(scores, rd)
     ranking = ranking[ranking["year"].isin(candidates)].reset_index(drop=True)
     ranking["rank"] = np.arange(1, len(ranking) + 1)
     events = event_counts(rd, all_years)
     weeks = extreme_weeks(rd)
+    scored = score_sets(
+        rd,
+        all_years,
+        candidates,
+        feasible,
+        spread_weight,
+        recent_weight,
+        blocks=blocks_cache[recent_weight],
+    )
     subsets = best_subsets(
-        rd, all_years, candidates, sizes, top, spread_weight, recent_weight
+        rd, all_years, candidates, feasible, top, required=required, scored=scored
     )
     subsets = flag_subset_extremes(subsets, weeks, events, rd)
+    robust = robust_scores = pd.DataFrame()
+    if check_robustness:
+        robust, robust_scores = robustness(
+            rd,
+            all_years,
+            candidates,
+            feasible,
+            required,
+            default=(spread_weight, recent_weight),
+            blocks_cache=blocks_cache,
+        )
+        keep = (robust["robust_rank"] <= top) | (robust["default_rank"] == 1)
+        robust = flag_subset_extremes(
+            robust[keep].reset_index(drop=True), weeks, events, rd
+        )
     return Selection(
         region_map=region_map,
         region_data=rd,
@@ -908,8 +1202,13 @@ def select_weather_years(
             "solar_share": solar_share,
             "recent_weight": recent_weight,
             "spread_weight": spread_weight,
-            "sizes": list(sizes),
+            "sizes": list(feasible),
         },
+        required=required,
+        near_ties=near_ties(scored, required),
+        robustness=robust,
+        robustness_scores=robust_scores,
+        messages=messages,
     )
 
 
@@ -953,7 +1252,78 @@ def selection_csvs(sel: Selection) -> dict[str, str]:
     }
     if not sel.temperature.empty:
         files["temperature_context.csv"] = sel.temperature.to_csv(**fmt)
+    if not sel.robustness.empty:
+        files["robustness.csv"] = _years_as_text(sel.robustness).to_csv(**fmt)
+        files["robustness_scores.csv"] = _years_as_text(sel.robustness_scores).to_csv(
+            **fmt
+        )
     return files
+
+
+def _years_as_text(frame: pd.DataFrame) -> pd.DataFrame:
+    return frame.assign(
+        weather_years=frame["weather_years"].apply(lambda ys: " ".join(map(str, ys)))
+    )
+
+
+def set_label(n: int, required=()) -> str:
+    """Card and report label for the best set of ``n`` years."""
+    label = "Most typical year" if n == 1 and not required else f"Best {n}-year set"
+    if n == 1 and required:
+        label = "Must-include year"
+    elif required:
+        label += f" with {_fmt_years(required)}"
+    return label
+
+
+def set_details(row, n_all_years: int, near: int | None = None) -> list[str]:
+    """Short phrases on a recommended set's coverage, cost and near-ties."""
+    n = int(row["n_years"])
+    out = []
+    if pd.notna(row.get("event_coverage")):
+        out.append(
+            f"covers {row['event_coverage']:.0%} of each event type's days on average "
+            f"(chance: {n / n_all_years:.0%})"
+        )
+    if pd.notna(row.get("vs_unconstrained")):
+        out.append(
+            f"{row['vs_unconstrained']:+.1%} score vs. the best without must-include years"
+        )
+    if near:
+        out.append(
+            f"{near} other set{'s' if near != 1 else ''} score within "
+            f"{NEAR_TIE:.0%}"
+        )
+    return out
+
+
+def robust_picks(sel: Selection) -> pd.DataFrame:
+    """For each size, the set with the smallest worst-case regret, if it differs from
+    the best set under the chosen settings."""
+    if sel.robustness.empty:
+        return pd.DataFrame(
+            columns=["n_years", "weather_years", "max_regret", "mean_regret"]
+        )
+    top = sel.robustness[sel.robustness["robust_rank"] == 1]
+    best = sel.subsets[sel.subsets["rank"] == 1].set_index("n_years")["weather_years"]
+    keep = [
+        i
+        for i, r in top.iterrows()
+        if r["n_years"] in best.index
+        and list(r["weather_years"]) != list(best[r["n_years"]])
+    ]
+    return top.loc[keep]
+
+
+def robustness_note() -> str:
+    return (
+        f"Each set was also scored under {len(ROBUST_SPREAD_WEIGHTS) * len(ROBUST_RECENT_WEIGHTS)} "
+        f"settings: spread weight {', '.join(f'{w:g}' for w in ROBUST_SPREAD_WEIGHTS)} times "
+        f"recent-year weight {', '.join(f'{w:g}x' for w in ROBUST_RECENT_WEIGHTS)} "
+        "(single years: the recent-year weights only). Regret is how much worse a set "
+        "scores than the best set of its size under a setting. The most robust set has "
+        "the smallest worst-case regret."
+    )
 
 
 def weather_year_setting(years) -> str:
@@ -1113,18 +1483,22 @@ def summary_markdown(sel: Selection) -> str:
             f" Sets of years scored with spread weight {s['spread_weight']:g}."
             if s.get("spread_weight", 0.5) != 0.5
             else ""
-        ),
+        )
+        + (f" Every set includes {_fmt_years(sel.required)}." if sel.required else ""),
         "",
     ]
     vre_note = vre_coverage_note(rd)
     if vre_note:
         lines += [f"> **Note:** {vre_note}", ""]
+    lines += [f"> {m}" for m in sel.messages]
+    if sel.messages:
+        lines.append("")
     lines += ["## Recommendation", ""]
     best = {}
     for n, g in sel.subsets.groupby("n_years"):
         best[n] = g.sort_values("rank").iloc[0]
     for n, row in best.items():
-        label = "Most typical single year" if n == 1 else f"Best {n}-year set"
+        label = set_label(n, sel.required)
         flags = []
         for col, text in (
             ("has_worst_mean_net_load", "worst energy week"),
@@ -1133,15 +1507,27 @@ def summary_markdown(sel: Selection) -> str:
         ):
             if col in row and row[col]:
                 flags.append(text)
+        details = [
+            f"score {row['score']:.3f}",
+            f"contains {', '.join(flags) or 'none of the system worst weeks'}",
+        ] + set_details(row, len(sel.years), sel.near_ties.get(n))
         lines.append(
-            f"* **{label}: {_fmt_years(row['weather_years'])}** "
-            f"(score {row['score']:.3f}; contains {', '.join(flags) or 'none of the system worst weeks'}; "
-            f"{row['event_day_share']:.0%} of event days vs {n / len(sel.years):.0%} by chance)"
+            f"* **{label}: {_fmt_years(row['weather_years'])}** ({'; '.join(details)})"
+        )
+    robust = robust_picks(sel)
+    for r in robust.itertuples():
+        lines.append(
+            f"* **Most robust {r.n_years}-year set: {_fmt_years(r.weather_years)}** "
+            f"(at most {r.max_regret:.1%} worse than the best across settings, "
+            f"{r.mean_regret:.1%} on average; rank {r.default_rank} under the chosen settings)"
         )
     lines += ["", "Paste one of these into `data.yml`:", "", "```yaml"]
     for n, row in best.items():
         lines.append(f"# {'single year' if n == 1 else f'{n} years'}")
         lines.append(weather_year_setting(row["weather_years"]))
+    for r in robust.itertuples():
+        lines.append(f"# most robust {r.n_years} years")
+        lines.append(weather_year_setting(r.weather_years))
     lines += ["```", "", "## Single-year ranking", ""]
     rank = sel.ranking.head(len(sel.ranking))
     lines.append(
@@ -1162,14 +1548,48 @@ def summary_markdown(sel: Selection) -> str:
         "",
         "## Best sets of years",
         "",
-        "| Years | Set rank | Score | Mean error | Spread error | Regions whose worst week is included | Event-day share |",
-        "|---|---:|---:|---:|---:|---:|---:|",
     ]
-    for r in sel.subsets.itertuples():
+    has_cost = "vs_unconstrained" in sel.subsets
+    lines.append(
+        "| Years | Set rank | Score | Mean error | Spread error | Regions whose worst "
+        "week is included | Event coverage |"
+        + (" vs. best without |" if has_cost else "")
+    )
+    lines.append("|---|---:|---:|---:|---:|---:|---:|" + ("---:|" if has_cost else ""))
+
+    def num(v, spec):
+        return "–" if pd.isna(v) else format(v, spec)
+
+    for r in sel.subsets.to_dict("records"):
         lines.append(
-            f"| {_fmt_years(r.weather_years)} | {r.rank} | {r.score:.3f} | {r.mean_error:.3f} | "
-            f"{r.spread_error:.3f} | {r.regions_with_worst_week} | {r.event_day_share:.0%} |"
+            f"| {_fmt_years(r['weather_years'])} | {r['rank']} | {r['score']:.3f} | "
+            f"{num(r['mean_error'], '.3f')} | {num(r['spread_error'], '.3f')} | "
+            f"{r['regions_with_worst_week']} | {num(r.get('event_coverage'), '.0%')} |"
+            + (f" {num(r['vs_unconstrained'], '+.1%')} |" if has_cost else "")
         )
+    lines += [
+        "",
+        "A single year's score is its single-year ranking score. Event coverage is the "
+        "share of each event type's historical days that falls in the set's years, "
+        "weighted by demand across model regions and averaged over event types.",
+    ]
+    if not sel.robustness.empty:
+        lines += ["", "## Robustness across settings", "", robustness_note(), ""]
+        lines.append(
+            "| Years | Robust rank | Worst-case regret | Mean regret | Settings won | "
+            "Within 5% | Rank under chosen settings |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|---:|")
+        for r in sel.robustness.itertuples():
+            lines.append(
+                f"| {_fmt_years(r.weather_years)} | {r.robust_rank} | {r.max_regret:.1%} | "
+                f"{r.mean_regret:.1%} | {r.settings_won}/{r.settings} | "
+                f"{r.share_within_5pct:.0%} | {r.default_rank} |"
+            )
+        lines += [
+            "",
+            "`robustness_scores.csv` has every eligible set's score under each setting.",
+        ]
     weeks = suggested_weeks(sel)
     lines += ["", "## Extreme weeks to consider adding", ""]
     if weeks.empty:

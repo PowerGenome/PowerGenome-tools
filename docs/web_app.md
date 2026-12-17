@@ -1145,15 +1145,26 @@ Step 1. See [Weather-Year Selection](weather_years.md) for the method.
         * **Candidate years**: rank and combine only these years, for example to leave
           out early years (default all 15). Every year still counts in the all-year
           average they are scored against, and in event counts and extreme weeks.
+        * **Must-include years**: years every set must contain, for example a year with
+          a known stress event. The other slots go to the best-scoring years. They must
+          be among the candidate years.
+        * **Check robustness across settings** (on by default): also scores every set
+          under 9 combinations of spread weight and recent-year weight, and shows the
+          set whose worst case is closest to the best. Adds a few seconds.
 2. Click **Rank weather years**. The app loads the daily data for the current zone set and
    ranks the years in a few seconds.
 3. Review the results:
     * **Recommended**: the most typical single year and the best 2- and 3-year sets. Each
-      card shows the set's score, its share of extreme-event days, and which of the
-      system's worst weeks it contains.
+      card shows the set's score, its event coverage, which of the system's worst weeks
+      it contains, and how many other sets score within 2%. With must-include years, it
+      also shows how much worse the set scores than the best without them. With the
+      robustness check on, a dashed **Most robust** card follows any best set that a
+      different set beats on worst-case regret.
     * **Single-year ranking**: every year's score (lower is more typical), with and without
       temperature, and its worst region.
     * **Best sets of years**: the top five sets of each size.
+    * **Robustness across settings**: the most robust sets of each size, with their
+      worst-case and mean regret, settings won and rank under your settings.
     * **Extreme weeks to consider**: the system's worst peak, summer, winter and after-hydro
       weeks, and each region's worst week.
     * **Context and caveats**: hydro by year, heat days on the 1998–2024 record, and the

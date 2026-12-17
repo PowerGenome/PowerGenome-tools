@@ -801,6 +801,8 @@ _WORKFLOW_FORM_IDS = (
     "weatherYearRecentWeight",
     "weatherYearSpreadWeight",
     "weatherYearCandidates",
+    "weatherYearRequired",
+    "weatherYearRobustness",
     "weatherYearSelection",
 )
 
@@ -9367,6 +9369,24 @@ def candidate_weather_years():
         raise ValueError(f"Candidate years: {exc}") from None
 
 
+def required_weather_years():
+    """Must-include years from Step 9's Advanced section, or None when blank."""
+    el = document.getElementById("weatherYearRequired")
+    text = getattr(el, "value", "") if el is not None else ""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        return wy.parse_weather_years(text, WEATHER_YEARS) or None
+    except ValueError as exc:
+        raise ValueError(f"Must-include years: {exc}") from None
+
+
+def _weather_checkbox(element_id, default=True):
+    el = document.getElementById(element_id)
+    value = getattr(el, "checked", default) if el is not None else default
+    return value if isinstance(value, bool) else default
+
+
 def update_weather_year_preview(event=None):
     preview = document.getElementById("weatherYearPreview")
     if preview is None:
@@ -9464,7 +9484,7 @@ def weather_year_results_html(sel):
     """HTML for the Step 9 results: best sets, rankings, extreme weeks, context."""
     esc = html.escape
     n_years = len(sel.years)
-    parts = []
+    parts = [f'<div class="status warning">{esc(m)}</div>' for m in sel.messages]
     vre_note = wy.vre_coverage_note(sel.region_data)
     if vre_note:
         parts.append(f'<div class="status warning wy-vre-note">{esc(vre_note)}</div>')
@@ -9477,19 +9497,32 @@ def weather_year_results_html(sel):
         ("has_worst_mean_net_load_after_hydro", "worst week after hydro"),
     )
     best = sel.subsets[sel.subsets["rank"] == 1].sort_values("n_years")
+    robust = wy.robust_picks(sel).set_index("n_years")
     for row in best.to_dict("records"):
         n = int(row["n_years"])
-        label = "Most typical year" if n == 1 else f"Best {n}-year set"
         has = [text for col, text in flag_text if row.get(col)]
+        details = [f"Score {row['score']:.3f}"] + wy.set_details(
+            row, n_years, sel.near_ties.get(n)
+        )
         parts.append(
             '<div class="wy-card">'
-            f'<div class="wy-meta">{label}</div>'
+            f'<div class="wy-meta">{esc(wy.set_label(n, sel.required))}</div>'
             f'<div class="wy-years">{_wy_years_text(row["weather_years"])}</div>'
-            f'<div class="wy-meta">Score {row["score"]:.3f}; '
-            f'{row["event_day_share"]:.0%} of event days (chance: {n / n_years:.0%})'
+            f'<div class="wy-meta">{esc("; ".join(details))}'
             + (f"<br>Includes the system's {', '.join(has)}" if has else "")
             + f"</div>{_wy_use_button(row['weather_years'])}</div>"
         )
+        if n in robust.index:
+            r = robust.loc[n]
+            parts.append(
+                '<div class="wy-card wy-card-robust">'
+                f'<div class="wy-meta">Most robust {n}-year set</div>'
+                f'<div class="wy-years">{_wy_years_text(r["weather_years"])}</div>'
+                f'<div class="wy-meta">At most {r["max_regret"]:.1%} worse than the best '
+                f'across {int(r["settings"])} settings ({r["mean_regret"]:.1%} on average); '
+                f'rank {int(r["default_rank"])} under your settings</div>'
+                f"{_wy_use_button(r['weather_years'])}</div>"
+            )
     parts.append("</div></div>")
 
     parts.append(
@@ -9514,11 +9547,14 @@ def weather_year_results_html(sel):
         "</details>"
     )
 
+    has_cost = "vs_unconstrained" in sel.subsets
     parts.append(
         '<details class="section" open><summary><strong>Best sets of years</strong></summary>'
         '<table class="wy-table"><thead><tr><th>Years</th><th>Rank</th><th>Score</th>'
         "<th>Mean error</th><th>Spread error</th><th>Regions' worst week included</th>"
-        "<th>Event-day share</th><th></th></tr></thead><tbody>"
+        "<th>Event coverage</th>"
+        + ("<th>vs. best without</th>" if has_cost else "")
+        + "<th></th></tr></thead><tbody>"
     )
     for r in sel.subsets.to_dict("records"):
         parts.append(
@@ -9526,13 +9562,42 @@ def weather_year_results_html(sel):
             f"<td>{_wy_fmt(r['score'], '.3f')}</td><td>{_wy_fmt(r['mean_error'], '.3f')}</td>"
             f"<td>{_wy_fmt(r['spread_error'], '.3f')}</td>"
             f"<td>{esc(str(r['regions_with_worst_week']))}</td>"
-            f"<td>{_wy_fmt(r['event_day_share'], '.0%')}</td>"
-            f"<td>{_wy_use_button(r['weather_years'])}</td></tr>"
+            f"<td>{_wy_fmt(r.get('event_coverage'), '.0%')}</td>"
+            + (f"<td>{_wy_fmt(r['vs_unconstrained'], '+.1%')}</td>" if has_cost else "")
+            + f"<td>{_wy_use_button(r['weather_years'])}</td></tr>"
         )
     parts.append(
         '</tbody></table><p class="wy-notes">A set scores well when its years, pooled, '
-        "match both the mean and the spread of all 15 years.</p></details>"
+        "match both the mean and the spread of all 15 years. A single year's score is "
+        "its single-year ranking score. Event coverage is the share of each event "
+        "type's days that falls in the set's years, averaged over event types.</p>"
+        "</details>"
     )
+
+    if not sel.robustness.empty:
+        parts.append(
+            '<details class="section"><summary><strong>Robustness across settings'
+            "</strong></summary>"
+            '<table class="wy-table"><thead><tr><th>Years</th><th>Robust rank</th>'
+            "<th>Worst-case regret</th><th>Mean regret</th><th>Settings won</th>"
+            "<th>Within 5%</th><th>Rank under your settings</th><th></th></tr></thead>"
+            "<tbody>"
+        )
+        for r in sel.robustness.to_dict("records"):
+            parts.append(
+                f"<tr><td>{_wy_years_text(r['weather_years'])}</td>"
+                f"<td>{int(r['robust_rank'])}</td>"
+                f"<td>{_wy_fmt(r['max_regret'], '.1%')}</td>"
+                f"<td>{_wy_fmt(r['mean_regret'], '.1%')}</td>"
+                f"<td>{int(r['settings_won'])}/{int(r['settings'])}</td>"
+                f"<td>{_wy_fmt(r['share_within_5pct'], '.0%')}</td>"
+                f"<td>{int(r['default_rank'])}</td>"
+                f"<td>{_wy_use_button(r['weather_years'])}</td></tr>"
+            )
+        parts.append(
+            f'</tbody></table><p class="wy-notes">{esc(wy.robustness_note())}</p>'
+            "</details>"
+        )
 
     weeks = wy.suggested_weeks(sel)
     if not weeks.empty:
@@ -9610,6 +9675,7 @@ async def _run_weather_years():
         region_map = wy.region_zone_map(list(region_map), region_map, data.zones.index)
         max_size = int(_weather_number("weatherYearMaxSize", 3, 1, 4))
         candidates = candidate_weather_years()
+        required = required_weather_years()
         set_weather_year_status(
             f"Ranking weather years for {len(region_map)} model region(s)…", "info"
         )
@@ -9624,6 +9690,8 @@ async def _run_weather_years():
             solar_share=_weather_number("weatherYearSolarShare", 30, 0, 100) / 100,
             recent_weight=_weather_number("weatherYearRecentWeight", 1, 1, 10),
             spread_weight=_weather_number("weatherYearSpreadWeight", 0.5, 0, 1),
+            required=required,
+            check_robustness=_weather_checkbox("weatherYearRobustness"),
         )
         state.weather_selection = sel
         state.weather_selection_key = _weather_region_key(region_map)

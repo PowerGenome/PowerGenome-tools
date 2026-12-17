@@ -41,12 +41,15 @@ test.describe('Weather Years step', () => {
 
         await page.locator('#runWeatherYearsBtn').click();
         await expect(page.locator('#weatherYearStatus')).toHaveClass(/success/, { timeout: 120000 });
-        await expect(page.locator('.wy-card')).toHaveCount(3);
+        const bestCards = page.locator('.wy-card:not(.wy-card-robust)');
+        await expect(bestCards).toHaveCount(3);
         await expect(page.locator('#weatherYearResults')).toContainText('Single-year ranking');
+        // The robustness check is on by default.
+        await expect(page.locator('#weatherYearResults')).toContainText('Robustness across settings');
 
         // "Use" on the best 2-year set fills the input and preview.
-        const twoYears = (await page.locator('.wy-card .wy-years').nth(1).textContent())!.trim();
-        await page.locator('.wy-card').nth(1).getByRole('button', { name: 'Use' }).click();
+        const twoYears = (await bestCards.nth(1).locator('.wy-years').textContent())!.trim();
+        await bestCards.nth(1).getByRole('button', { name: 'Use' }).click();
         await expect(page.locator('#weatherYearSelection')).toHaveValue(twoYears);
         const setting = `weather_year: [${twoYears}]`;
         await expect(page.locator('#weatherYearPreview')).toHaveText(setting);

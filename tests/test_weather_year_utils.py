@@ -129,8 +129,8 @@ def test_best_subsets_finds_climatology_and_balanced_pair():
     rd = synthetic_region_data({2009: 0.0, 2010: 2.0, 2011: -2.0, 2013: 0.0})
     subsets = wy.best_subsets(rd, YEARS, sizes=(1, 2), spread_weight=0.5, top=3)
     best = subsets[subsets["rank"] == 1].set_index("n_years")
-    assert best.loc[1, "weather_years"] == [2009]
-    assert best.loc[1, "mean_error"] == pytest.approx(0.0, abs=1e-9)
+    assert best.loc[1, "weather_years"] in ([2009], [2013])
+    assert best.loc[1, "score"] == pytest.approx(0.0, abs=1e-9)
     # (2009, 2013) also has the right mean, but no spread across years.
     assert best.loc[2, "weather_years"] == [2010, 2011]
     assert best.loc[2, "mean_error"] == pytest.approx(0.0, abs=1e-9)
@@ -139,11 +139,60 @@ def test_best_subsets_finds_climatology_and_balanced_pair():
     assert set(map(tuple, limited["weather_years"])) <= {(2010,), (2013,)}
 
 
-def test_best_subsets_spread_weight_penalizes_identical_years():
+def test_single_year_scores_match_ranking_at_any_spread_weight():
+    rd = synthetic_region_data({2009: 0.5, 2010: 2.0, 2011: -2.0, 2013: 5.0})
+    ranking = wy.rank_years(wy.typicality(rd, YEARS), rd)
+    for w in (0.0, 0.5, 1.0):
+        s = wy.best_subsets(rd, YEARS, sizes=(1,), spread_weight=w, top=4)
+        assert [ys[0] for ys in s["weather_years"]] == ranking["year"].tolist()
+        np.testing.assert_allclose(s["score"], ranking["score"])
+        # One year has no spread across years, so spread doesn't apply.
+        assert s["spread_error"].isna().all()
+
+
+def test_required_years_and_cost_vs_unconstrained():
     rd = synthetic_region_data({2009: 0.0, 2010: 2.0, 2011: -2.0, 2013: 5.0})
-    s = wy.best_subsets(rd, YEARS, sizes=(1,), spread_weight=1.0, top=4)
-    # One year has no spread, so every single year has the same spread error.
-    assert s["spread_error"].nunique() == 1
+    free = wy.best_subsets(rd, YEARS, sizes=(2,), top=10)
+    s = wy.best_subsets(rd, YEARS, sizes=(1, 2), required=[2013], top=10)
+    assert s.query("n_years == 1")["weather_years"].tolist() == [[2013]]
+    pairs = s.query("n_years == 2")
+    assert len(pairs) == 3 and all(2013 in ys for ys in pairs["weather_years"])
+    best_free = free["score"].min()
+    np.testing.assert_allclose(
+        pairs["vs_unconstrained"], pairs["score"] / best_free - 1
+    )
+    assert (pairs["vs_unconstrained"] >= 0).all()
+
+
+def test_robustness_regret_and_ranks():
+    rd = synthetic_region_data({2009: 0.0, 2010: 2.0, 2011: -2.0, 2013: 5.0})
+    summary, scores = wy.robustness(rd, YEARS, sizes=(1, 2))
+    settings = len(wy.ROBUST_SPREAD_WEIGHTS) * len(wy.ROBUST_RECENT_WEIGHTS)
+    assert scores.shape == (4 + 6, 2 + settings)
+    pairs = summary.query("n_years == 2")
+    assert (pairs["settings"] == settings).all()
+    assert (summary.query("n_years == 1")["settings"] == 3).all()
+    assert (summary["max_regret"] >= summary["mean_regret"] - 1e-12).all()
+    assert pairs["robust_rank"].tolist() == list(range(1, 7))
+    assert pairs["max_regret"].is_monotonic_increasing
+    # Regret is zero only for a set that wins the setting.
+    assert ((pairs["max_regret"] == 0) <= (pairs["settings_won"] == settings)).all()
+    default = wy.best_subsets(rd, YEARS, sizes=(2,), top=6)
+    top_default = default.loc[default["rank"] == 1, "weather_years"].iloc[0]
+    is_top = pairs["weather_years"].apply(lambda ys: ys == top_default)
+    assert pairs.loc[is_top, "default_rank"].tolist() == [1]
+
+
+def test_near_ties_counts_sets_within_two_percent():
+    scored = pd.DataFrame(
+        {
+            "n_years": [2, 2, 2, 3],
+            "weather_years": [(1, 2), (1, 3), (2, 3), (1, 2, 3)],
+            "score": [1.0, 1.019, 1.05, 0.5],
+        }
+    )
+    assert wy.near_ties(scored) == {2: 1, 3: 0}
+    assert wy.near_ties(scored, required=[3]) == {2: 0, 3: 0}
 
 
 # ---------------------------------------------------------------------------
@@ -541,6 +590,68 @@ def test_no_note_when_every_region_has_wind_and_solar(wecc):
     _, by_zone, by_group = wecc
     assert wy.vre_coverage_note(by_group.region_data) is None
     assert "> **Note:**" not in wy.summary_markdown(by_group)
+
+
+def test_constant_series_have_no_events():
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    assert data.zones.loc["ID_N", ["wind_existing_mw", "solar_existing_mw"]].eq(0).all()
+    sel = wy.select_weather_years(data, {"ID_N": ["ID_N"], "UT": ["UT"]}, sizes=(1,))
+    idn = set(sel.events.query("region == 'ID_N'")["event"])
+    assert not any(
+        e.startswith(("VRE drought", "Wind lull", "Solar lull")) for e in idn
+    )
+    assert "VRE drought (3-day wind+solar output <= p1)" in set(
+        sel.events.query("region == 'UT'")["event"]
+    )
+    no_vre = wy.select_weather_years(
+        data, {"UT": ["UT"]}, sizes=(1,), wind_share=0.0, solar_share=0.0
+    )
+    assert not no_vre.events["event"].str.startswith("VRE drought").any()
+
+
+def test_event_coverage_weights_event_types_equally():
+    rd = wy.RegionData(
+        daily={},
+        weights=pd.Series({"A": 3.0, "B": 1.0}),
+        regions=["A", "B"],
+        exact_peaks={},
+    )
+    heat, hydro = list(wy.EVENT_KEYS)[0], wy.HYDRO_EVENT
+    events = pd.DataFrame(
+        [
+            (heat, "A", 2010, 1),
+            (heat, "A", 2011, 1),
+            (heat, "B", 2010, 0),
+            (heat, "B", 2011, 4),
+            (hydro, "A", 2010, 100),
+            (hydro, "A", 2011, 0),
+            (hydro, wy.SYSTEM, 2011, 1000),
+        ],
+        columns=["event", "region", "year", "event_days"],
+    )
+    cov = wy.event_coverage(events, rd, [[2010], [2011]])
+    # Heat: A covers 1/2, B 0 or 1; demand weights 0.75/0.25. Hydro: only A.
+    np.testing.assert_allclose(cov["coverage_heat"], [0.375, 0.625])
+    np.testing.assert_allclose(cov["coverage_hydro_lull"], [1.0, 0.0])
+    np.testing.assert_allclose(cov["event_coverage"], [0.6875, 0.3125])
+
+
+def test_wecc_robustness_and_required_year(wecc):
+    data = wecc[0]
+    zone_map = {z: [z] for z in wecc[1].region_map}
+    sel = wy.select_weather_years(
+        data, zone_map, required=[2022], check_robustness=True
+    )
+    triples = sel.subsets.query("n_years == 3")
+    assert triples["weather_years"].iloc[0] == [2011, 2016, 2022]
+    assert triples["vs_unconstrained"].iloc[0] == pytest.approx(0.042, abs=0.001)
+    assert all(2022 in ys for ys in sel.robustness["weather_years"])
+    assert {"robustness.csv", "robustness_scores.csv"} <= set(wy.selection_csvs(sel))
+    with pytest.raises(ValueError, match="not among the candidate years"):
+        wy.select_weather_years(data, zone_map, years=[2016, 2018], required=[2022])
+    skipped = wy.select_weather_years(data, zone_map, required=[2021, 2022])
+    assert sorted(skipped.subsets["n_years"].unique()) == [2, 3]
+    assert "skipped" in skipped.messages[0]
 
 
 def test_parse_weather_years():

@@ -339,8 +339,11 @@ def test_advanced_section_holds_tuning_inputs():
         "weatherYearRecentWeight",
         "weatherYearSpreadWeight",
         "weatherYearCandidates",
+        "weatherYearRequired",
+        "weatherYearRobustness",
     ):
         assert f'id="{element_id}"' in advanced
+    assert 'type="checkbox" id="weatherYearRobustness" checked' in advanced
     assert 'id="weatherYearMaxSize"' not in advanced
     assert 'id="weatherYearSpreadWeight" min="0" max="1"' in advanced
 
@@ -364,6 +367,47 @@ def test_candidate_weather_years(app, dom):
     dom(weatherYearCandidates="2015")
     with pytest.raises(ValueError, match="Candidate years: 2015 not available"):
         app.candidate_weather_years()
+
+
+def test_required_weather_years_and_robustness_checkbox(app, dom):
+    dom(weatherYearRequired="")
+    assert app.required_weather_years() is None
+    dom(weatherYearRequired="2022")
+    assert app.required_weather_years() == [2022]
+    dom(weatherYearRequired="2014")
+    with pytest.raises(ValueError, match="Must-include years: 2014 not available"):
+        app.required_weather_years()
+    doc = dom()
+    assert app._weather_checkbox("weatherYearRobustness") is True
+    doc.elements["weatherYearRobustness"] = SimpleNamespace(checked=False)
+    assert app._weather_checkbox("weatherYearRobustness") is False
+
+
+@needs_data
+def test_results_html_shows_robustness_and_required_years(app):
+    wy = app.wy
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    west = data.zones.index[data.zones["interconnect"] == "western"]
+    sel = wy.select_weather_years(
+        data,
+        {z: [z] for z in west},
+        required=[2022],
+        check_robustness=True,
+    )
+    page = app.weather_year_results_html(sel)
+    assert "Best 3-year set with 2022" in page and "Must-include year" in page
+    assert "vs. best without" in page
+    assert "Robustness across settings" in page
+    robust = wy.robust_picks(sel)
+    assert not robust.empty
+    for years in robust["weather_years"]:
+        assert f"useWeatherYears('{app._wy_years_text(years)}')" in page
+    assert page.count("Most robust") == len(robust)
+    for tag in ("table", "details", "tr", "div"):
+        assert page.count(f"<{tag}") == page.count(f"</{tag}>")
+    zipped = zipfile.ZipFile(BytesIO(app.weather_year_report_zip(sel)))
+    assert "robustness_scores.csv" in zipped.namelist()
+    assert "## Robustness across settings" in zipped.read("summary.md").decode()
 
 
 @needs_data
@@ -391,7 +435,7 @@ def test_candidate_years_limit_ranking_and_sets(app):
 def test_workflow_saves_weather_year_controls(app):
     page = (WEB / "index.html").read_text()
     ids = [i for i in app._WORKFLOW_FORM_IDS if i.startswith("weatherYear")]
-    assert "weatherYearSelection" in ids and len(ids) == 7
+    assert "weatherYearSelection" in ids and len(ids) == 9
     for element_id in ids:
         assert f'id="{element_id}"' in page
 

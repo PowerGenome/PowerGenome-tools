@@ -270,6 +270,10 @@
             font-size: 13px;
         }
 
+        .wy-card-robust {
+            border-style: dashed;
+        }
+
         .wy-notes {
             font-size: 12px;
             color: #555;
@@ -3192,6 +3196,22 @@
                                         data-tooltip="Only these years are ranked and combined into sets, for example to leave out early years. Every year still counts in the all-year average they are scored against, and in event counts and extreme weeks. Leave blank for all 15 years.">?</span>
                                 </label>
                                 <input type="text" id="weatherYearCandidates" placeholder="All 15 years, or e.g. 2016 2017 2018 2019 2020 2021 2022 2023" />
+                            </div>
+                            <div class="wy-candidates">
+                                <label for="weatherYearRequired" style="display:flex; gap:6px; align-items:center;">
+                                    Must-include years
+                                    <span class="info-icon"
+                                        data-tooltip="Every set includes these years, for example a year with a known stress event, and the remaining slots are filled with the best-scoring years. Results show how much worse each set scores than the best set without the requirement. Must be among the candidate years.">?</span>
+                                </label>
+                                <input type="text" id="weatherYearRequired" placeholder="None, or e.g. 2022" />
+                            </div>
+                            <div class="wy-candidates">
+                                <label style="display:flex; gap:6px; align-items:center;">
+                                    <input type="checkbox" id="weatherYearRobustness" checked />
+                                    Check robustness across settings
+                                    <span class="info-icon"
+                                        data-tooltip="Also scores every set under 9 settings (spread weight 0.25, 0.5, 0.75 times recent-year weight 1x, 2x, 4x) and shows the set whose worst case is closest to the best. Adds a few seconds.">?</span>
+                                </label>
                             </div>
                         </div>
                     </details>

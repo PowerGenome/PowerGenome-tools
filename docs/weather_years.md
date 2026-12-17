@@ -33,6 +33,8 @@ It runs in a few seconds, in the browser, from data that ships with the app.
 | Recent-year weight (Advanced) | 1 (off) | Weights rise steadily across all years, from 2007 to 2023; this sets how many times 2023 counts relative to 2007 |
 | Spread weight (Advanced) | 0.5 | Weight on matching the year-to-year spread when scoring sets of years (see [Sets of years](#sets-of-years)) |
 | Candidate years (Advanced) | All 15 | Only these years are ranked and combined into sets. Every year still counts in the climatology they are scored against, and in event counts and extreme weeks |
+| Must-include years (Advanced) | None | Every set includes these years, for example a year with a known stress event; the other slots go to the best-scoring years. They must be among the candidate years. Sizes too small to hold them are skipped |
+| Check robustness across settings (Advanced) | On | Also scores every set under 9 settings and shows the most robust set (see [Robustness](#robustness-across-settings)). Adds a few seconds |
 
 The model-region-to-zone mapping comes from Step 1, and the zone set, `z90` or `z134`,
 from the zone set chosen there. Every analysis runs for each model region and for the
@@ -42,7 +44,22 @@ whole system, labelled `System` when there is more than one region.
 
 The step shows the recommended year and sets, the single-year ranking, the best sets of
 each size, the extreme weeks to consider, and notes on hydro, long-term temperature and
-the method's limits. Click **Use** on a year or set, or type years into **Weather years
+the method's limits. With the robustness check on, it also shows the most robust set of
+each size, when that differs from the best one, and a robustness table.
+
+Each recommended set's card shows:
+
+* its score;
+* its event coverage, against what a random set of that size would get;
+* which of the system's worst weeks it contains;
+* how many other sets score within 2% of it. Several sets often do: in the 23 western
+  z90 zones, seven other 3-year sets are within 2% of the best. Treat close scores as
+  ties, and choose among them on the extreme weeks and events they hold.
+
+With must-include years, the cards and table also show how much worse each set scores
+than the best set of the same size without them. In the western z90 zones, requiring 2022
+gives 2011, 2016 and 2022, 4.2% worse than the best triple. That set holds the system's
+worst peak week, worst energy week and worst week after hydro. Click **Use** on a year or set, or type years into **Weather years
 for `data.yml`**, to write them into the exported `data.yml`:
 
 ```yaml
@@ -60,11 +77,13 @@ or treat the week as an extreme period in time clustering.
 | `summary.md` | The recommendation, rankings, extreme weeks to consider, event counts, temperature context and caveats |
 | `year_typicality.csv` | Score per region, year and variable, plus `all` and `no_temp` |
 | `year_ranking.csv` | Demand-weighted mean score per year, and its worst region |
-| `year_subsets.csv` | Top 5 sets for each size, and which system extremes each contains |
+| `year_subsets.csv` | Top 5 sets for each size, which system extremes each contains, and its event coverage overall and by event type |
 | `event_counts.csv` | Event days and independent events by event type, region and year |
 | `extreme_weeks.csv` | Top 10 non-overlapping 7-day windows per region, on three net-load measures |
 | `hydro_years.csv` | Annual hydro energy as % of average, and the lowest 30-day hydro |
 | `temperature_context.csv` | Heat and cold days per year, 1998–2024 |
+| `robustness.csv` | With the robustness check: the 5 most robust sets of each size, and the default best set, with their regret, settings won and rank under your settings |
+| `robustness_scores.csv` | With the robustness check: every eligible set's score under each of the 9 settings |
 
 ## Method
 
@@ -127,7 +146,11 @@ score without temperature, since zones in one state share a temperature series.
 
 ### Sets of years
 
-A set of N years is scored on how well its years, pooled, reproduce the all-year
+A single year scores its single-year typicality, so the "Most typical year" card, the
+ranking table and the report always agree. One year has no spread across years, so the
+spread weight doesn't apply to it.
+
+A set of two or more years is scored on how well its years, pooled, reproduce the all-year
 climatology of the same standardized features:
 
 * **mean error:** the RMS difference between the set's mean features and the climatology.
@@ -144,7 +167,35 @@ years). For each set it also reports:
 
 * which of the system's worst weeks the set contains;
 * how many model regions have their worst week in it;
-* its share of all event days, against the share expected by chance, N/15.
+* its **event coverage**, against the share expected by chance, N/15.
+
+Event coverage counts each event type equally. For each model region and event type, it
+takes the share of that type's historical event days that fall in the set's years. It
+weights those shares by mean demand across the regions that have that event type, then
+averages over event types. Counting days instead would let month-long hydro lulls swamp
+everything else: in the western z90 zones they make up about 27,500 event days, against
+about 1,300 each for heat, cold and high demand. The CSV also gives each type's coverage.
+
+### Robustness across settings
+
+The best set can depend on the settings. In the western z90 zones, the best triple at
+spread weight 0.25, 0.5 and 0.75 is a different set each time, with no year in common.
+The robustness check scores every eligible set under 9 settings: spread weight 0.25,
+0.5 and 0.75, times recent-year weight 1x, 2x and 4x. Single years have no spread, so only
+the 3 recent-year weights apply to them. Candidate and must-include years stay fixed.
+
+In each setting, a set's **regret** is how much worse it scores than the best set of its
+size: its score divided by the best score, minus 1. For each set the step reports:
+
+* its worst-case and mean regret;
+* how many settings it wins (ties count);
+* the share of settings where it is within 5% of the best;
+* its rank under your own settings.
+
+The **most robust set** has the smallest worst-case regret; ties go to the lower mean
+regret. It can win no single setting and still be the safest choice. In the western z90
+zones, the most robust triple is 2011, 2021 and 2023: at most 7.3% worse than the best in
+any setting. The default best triple, 2011, 2013 and 2021, is up to 19.4% worse.
 
 ### Extreme events
 
@@ -152,7 +203,9 @@ Each region's event days are found with thresholds pooled across all years:
 
 * heat: daily mean temperature ≥ p99; cold: ≤ p1
 * high demand: daily peak ≥ p99
-* 3-day wind lull, solar lull and combined wind-and-solar drought: ≤ p1
+* 3-day wind lull, solar lull and combined wind-and-solar drought: ≤ p1. A region with
+  no wind or no solar has no lull for that technology, and one with neither has no
+  drought, since a constant series has no extremes.
 * high net load: daily peak ≥ p99, and 3-day mean ≥ p99
 * hydro lull: 30-day generation at or below 80% of the normal for that day of year
 
