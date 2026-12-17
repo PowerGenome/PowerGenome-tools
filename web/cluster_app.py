@@ -9415,7 +9415,13 @@ async def _load_weather_data(zone_set):
         )
     except Exception:
         temps = None
-    data = wy.WeatherData(zone_set, zone_daily, zones, peaks, temps)
+    try:
+        demand = await _fetch_parquet_df(
+            f"{WEATHER_YEAR_DATA_DIR}/state_hourly_demand.parquet"
+        )
+    except Exception:
+        demand = None
+    data = wy.WeatherData(zone_set, zone_daily, zones, peaks, temps, demand)
     state.weather_data, state.weather_data_zone_set = data, zone_set
     return data
 

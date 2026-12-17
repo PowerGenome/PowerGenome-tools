@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-16T17:29:38Z",
+  "generated_at_utc": "2026-12-16T21:14:17Z",
   "script": "scripts/build_weather_year_inputs.py",
   "demand": {
     "scenario": "EER2025_IRAlow",
@@ -119,12 +119,13 @@
     }
   },
   "outputs": {
-    "state_temperature_daily.parquet": "2378af702d0e2512583ed338c181bafa",
-    "z134/group_daily_peaks.parquet": "18e675c51d9329c7b9fd2cdcd1ee693b",
-    "z134/zone_daily.parquet": "05759b3fbf0e33cbbbf4b5178306cee8",
-    "z134/zones.csv": "4d487cd95512882e61fc2d5d5c713451",
-    "z90/group_daily_peaks.parquet": "6f266b6e07788f98aefa14b665f81f5d",
-    "z90/zone_daily.parquet": "cf6f77a69943492f2287d9d9e3a597e4",
-    "z90/zones.csv": "46372ddfa895a278d67192372055d2ad"
+    "state_hourly_demand.parquet": "be498f1e11585c8196fc11e72d7bcb2d",
+    "state_temperature_daily.parquet": "570d74405d2a15154131690ece3be051",
+    "z134/group_daily_peaks.parquet": "e7d5ba25f27b93c285a2a54e3c613319",
+    "z134/zone_daily.parquet": "307dd2e9c072b0da10ad2e3a85ad724b",
+    "z134/zones.csv": "73d0a011c06a713047cbe3c6fe021f42",
+    "z90/group_daily_peaks.parquet": "5695b654587d0afa1b4f111efd8f21d5",
+    "z90/zone_daily.parquet": "4324a0b23076075ec7676c66ff8bc043",
+    "z90/zones.csv": "cac823aa1fb2790229d3b03b2a8e0990"
   }
 }

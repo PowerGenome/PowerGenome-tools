@@ -5,16 +5,26 @@ For each ReEDS zone set (z90, z134) this writes, in ``data/weather_years/<zone_s
 
 * ``zone_daily.parquet``: one row per zone and local-standard-time day, for the 15
   weather years 2007-2013 and 2016-2023, with demand (daily mean and peak), existing
-  wind and solar capacity factors, stylized wind and solar output, daily peak net
-  load, hydro generation and temperature.
+  wind and solar capacity factors, daily peak net load, hydro generation and
+  temperature. Stylized wind and solar output is capacity factor times the stylized
+  capacity in ``zones.csv``, so it is not stored.
 * ``group_daily_peaks.parquet``: coincident daily demand and net-load peaks for every
   group in the zone hierarchy (transmission group, NERC region, interconnect, ...).
   Daily peaks do not add across zones, so the selection tool uses these when a model
   region matches a group exactly.
-* ``zones.csv``: zone time zone, hierarchy, existing capacity and stylized VRE sizing.
+* ``zones.csv``: zone time zone, hierarchy, existing capacity, stylized VRE sizing and
+  the zone's share of its state's demand.
+
+Values are stored as integers to keep the files small: MW to the nearest MW, and a
+column named ``<name>_x<N>`` holds ``round(value * N)`` (``wind_cf_x10000``,
+``temp_mean_c_x100``). ``weather_year_utils.decode_zone_daily`` turns them back into
+floats. Integer columns use delta encoding.
 
 and, shared by both zone sets, ``data/weather_years/state_temperature_daily.parquet``
-with 1998-2024 daily state temperatures in each UTC offset a zone uses.
+with 1998-2024 daily state temperatures in each UTC offset a zone uses, and
+``data/weather_years/state_hourly_demand.parquet`` with hourly (UTC) demand for each
+state. Zone demand is a fixed share of its state's demand, so these give the exact
+coincident demand peak of any combination of zones.
 
 Every input is pinned by MD5 (see SOURCES) and checked before use.
 """
@@ -29,6 +39,7 @@ import geopandas as gpd
 import h5py
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 ZONE_SETS = ("z90", "z134")
@@ -240,6 +251,48 @@ def read_state_temperature(path, years):
     return pd.concat(frames)
 
 
+# Scale for each value column before rounding to an integer; MW columns are whole MW.
+INTEGER_SCALES = {"_cf": 10000, "_c": 100}
+
+
+def encode_integers(frame, columns):
+    """Round value columns to integers, renaming scaled ones to ``<name>_x<N>``."""
+    out = frame.copy()
+    for col in columns:
+        scale = next(
+            (n for suffix, n in INTEGER_SCALES.items() if col.endswith(suffix)), 1
+        )
+        values = np.rint(out.pop(col).astype("float64") * scale)
+        if values.abs().max() >= 2**31:
+            raise ValueError(f"{col} does not fit in int32")
+        small = values.abs().max() < 2**15
+        dtype = (
+            ("Int16" if small else "Int32")
+            if values.isna().any()
+            else ("int16" if small else "int32")
+        )
+        out[col if scale == 1 else f"{col}_x{scale}"] = values.astype(dtype)
+    return out
+
+
+def write_parquet(frame, path):
+    """zstd level 19, delta encoding for integer columns, dictionaries for the rest.
+
+    Dates stay dictionary-encoded: fastparquet, the web app's reader in Pyodide,
+    misreads delta-encoded timestamps.
+    """
+    table = pa.Table.from_pandas(frame, preserve_index=False)
+    ints = [f.name for f in table.schema if pa.types.is_integer(f.type)]
+    pq.write_table(
+        table,
+        path,
+        compression="zstd",
+        compression_level=19,
+        use_dictionary=[c for c in table.column_names if c not in ints],
+        column_encoding={c: "DELTA_BINARY_PACKED" for c in ints},
+    )
+
+
 def local_days(index_utc, offset):
     """Local-standard-time date for each UTC hour."""
     return (index_utc + pd.Timedelta(hours=int(offset))).tz_localize(None).floor("D")
@@ -284,7 +337,9 @@ def stylized_vre(load, wind, solar, wind_mw, solar_mw, groups):
     return gen["wind"], gen["solar"], caps
 
 
-def build_zone_set(zone_set, roots, output_dir, state_temp, offsets_cache):
+def build_zone_set(
+    zone_set, roots, output_dir, state_temp, offsets_cache, state_hourly
+):
     pg = roots["pg_data"]
     erg = pg / "existing_resource_groups"
     region_dir = Path("data/region_sets") / zone_set
@@ -354,8 +409,6 @@ def build_zone_set(zone_set, roots, output_dir, state_temp, offsets_cache):
         "demand_peak_mw": daily_by_offset(load, offsets, "max"),
         "wind_cf": daily_by_offset(wind, offsets, "mean"),
         "solar_cf": daily_by_offset(solar, offsets, "mean"),
-        "wind_gen_mw": daily_by_offset(wind_gen, offsets, "mean"),
-        "solar_gen_mw": daily_by_offset(solar_gen, offsets, "mean"),
         "netload_peak_mw": daily_by_offset(netload, offsets, "max"),
         "hydro_mw": daily_by_offset(hydro, offsets, "mean"),
         "temp_mean_c": daily_by_offset(temp, offsets, "mean"),
@@ -365,11 +418,7 @@ def build_zone_set(zone_set, roots, output_dir, state_temp, offsets_cache):
     ).rename_axis(["date", "zone"])
     long = long.dropna(subset=["demand_mean_mw"]).reset_index()
     long["date"] = long["date"].dt.date.astype("datetime64[s]")
-    rounding = {"_mw": 1, "_cf": 4, "_c": 2}
-    for col in daily:
-        digits = next(d for suffix, d in rounding.items() if col.endswith(suffix))
-        long[col] = long[col].round(digits).astype("float32")
-    long = long.sort_values(["zone", "date"])
+    long = encode_integers(long.sort_values(["zone", "date"]), list(daily))
 
     # Coincident daily peaks for hierarchy groups, in each group's dominant offset.
     mean_load = load.mean()
@@ -394,7 +443,7 @@ def build_zone_set(zone_set, roots, output_dir, state_temp, offsets_cache):
             )
             grouped = frame.groupby(day)
             full = grouped.size() == 24
-            p = grouped.max()[full].round(1).astype("float32")
+            p = np.rint(grouped.max()[full]).astype("int32")
             p.index = p.index.astype("datetime64[s]")
             peaks.append(
                 p.rename_axis("date").reset_index().assign(level=level, group=g)
@@ -402,6 +451,18 @@ def build_zone_set(zone_set, roots, output_dir, state_temp, offsets_cache):
     peaks = pd.concat(peaks)[
         ["level", "group", "date", "demand_peak_mw", "netload_peak_mw"]
     ]
+
+    # Zone demand is the zone's counties' fixed share of a state series, so hourly state
+    # demand and one share per zone give any combination's exact coincident peak.
+    state_load = load.T.groupby(hier["st"]).sum().T
+    state_share = load.sum() / state_load[hier["st"]].sum().set_axis(zones)
+    rebuilt = state_load[hier["st"]].to_numpy() * state_share.to_numpy()
+    worst = float(np.abs(rebuilt - load.to_numpy()).max())
+    if worst > 1:
+        raise ValueError(
+            f"{zone_set}: zone demand is not a fixed share of state demand"
+        )
+    state_hourly[zone_set] = state_load
 
     meta = hier.assign(
         utc_offset=offsets,
@@ -411,13 +472,13 @@ def build_zone_set(zone_set, roots, output_dir, state_temp, offsets_cache):
         hydro_existing_mw=hyd_mw["conventional"] + hyd_mw["run_of_river"],
         wind_stylized_mw=caps["wind"].round(1),
         solar_stylized_mw=caps["solar"].round(1),
+        state_demand_share=state_share.round(9),
     ).rename_axis("zone")
 
     target = output_dir / zone_set
     target.mkdir(parents=True, exist_ok=True)
-    write = dict(index=False, compression="zstd", compression_level=9)
-    long.to_parquet(target / "zone_daily.parquet", **write)
-    peaks.to_parquet(target / "group_daily_peaks.parquet", **write)
+    write_parquet(long, target / "zone_daily.parquet")
+    write_parquet(peaks, target / "group_daily_peaks.parquet")
     meta.to_csv(target / "zones.csv")
     print(
         f"{zone_set}: {long['zone'].nunique()} zones, {long['date'].nunique()} days; "
@@ -432,6 +493,25 @@ def build_zone_set(zone_set, roots, output_dir, state_temp, offsets_cache):
         "zones_with_hydro": int((meta["hydro_existing_mw"] > 0).sum()),
         "hours_dropped_to_align": dropped,
     }
+
+
+def write_state_demand(state_hourly, output_dir):
+    """Write hourly state demand, after checking every zone set has the same series."""
+    first, *rest = state_hourly.values()
+    for zone_set, other in state_hourly.items():
+        if not other.columns.equals(first.columns) or not other.index.equals(
+            first.index
+        ):
+            raise ValueError(f"{zone_set}: state demand covers other states or hours")
+        if float((other - first).abs().max().max()) > 1:
+            raise ValueError(f"{zone_set}: state demand differs between zone sets")
+    frame = first.round().astype("int32")
+    frame.columns = frame.columns.astype(str)
+    # Hours since 1970-01-01 00:00 UTC, as an integer so it can be delta-encoded.
+    hours = (first.index - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta("1h")
+    frame.insert(0, "utc_hour", np.asarray(hours, dtype="int32"))
+    frame = frame.reset_index(drop=True)
+    write_parquet(frame, output_dir / "state_hourly_demand.parquet")
 
 
 def build_state_temperature(state_temp, offsets_cache, zone_sets):
@@ -455,11 +535,11 @@ def build_state_temperature(state_temp, offsets_cache, zone_sets):
                     "date": d.index.astype("datetime64[s]"),
                     "state": st,
                     "utc_offset": int(offset),
-                    "temp_mean_c": d.round(2).astype("float32").to_numpy(),
+                    "temp_mean_c": d.to_numpy(),
                 }
             )
         )
-    return pd.concat(parts, ignore_index=True)
+    return encode_integers(pd.concat(parts, ignore_index=True), ["temp_mean_c"])
 
 
 def main():
@@ -495,19 +575,15 @@ def main():
     inputs = check_sources(roots, args.reeds_dir)
     state_temp = read_state_temperature(args.temperature, TEMP_YEARS)
 
-    offsets_cache, summaries = {}, {}
+    offsets_cache, summaries, state_hourly = {}, {}, {}
     for zs in args.zone_set:
         summaries[zs] = build_zone_set(
-            zs, roots, args.output_dir, state_temp, offsets_cache
+            zs, roots, args.output_dir, state_temp, offsets_cache, state_hourly
         )
+    write_state_demand(state_hourly, args.output_dir)
     if set(args.zone_set) == set(ZONE_SETS):
         temps = build_state_temperature(state_temp, offsets_cache, args.zone_set)
-        temps.to_parquet(
-            args.output_dir / "state_temperature_daily.parquet",
-            index=False,
-            compression="zstd",
-            compression_level=9,
-        )
+        write_parquet(temps, args.output_dir / "state_temperature_daily.parquet")
 
     outputs = sorted(
         str(p.relative_to(args.output_dir))

@@ -65,6 +65,51 @@ class WeatherData:
     zones: pd.DataFrame
     group_peaks: pd.DataFrame
     state_temperature: pd.DataFrame | None = None
+    state_demand: pd.DataFrame | None = None
+
+    def __post_init__(self):
+        self.zone_daily = decode_zone_daily(self.zone_daily, self.zones)
+        self.group_peaks = decode_integers(self.group_peaks)
+        if self.state_temperature is not None:
+            self.state_temperature = decode_integers(self.state_temperature)
+        if self.state_demand is not None and "utc_hour" in self.state_demand:
+            demand = self.state_demand.drop(columns="utc_hour")
+            demand.index = pd.to_datetime(
+                self.state_demand["utc_hour"].astype("int64"), unit="h"
+            ).rename("datetime_utc")
+            self.state_demand = demand
+
+
+def decode_integers(frame: pd.DataFrame) -> pd.DataFrame:
+    """Turn the builder's integer columns back into floats.
+
+    A column ``<name>_x<N>`` holds ``round(value * N)``; other integer value columns
+    hold whole MW. Columns that are already floats pass through.
+    """
+    out = frame.copy()
+    for col in list(out.columns):
+        if col in ("utc_offset",) or not pd.api.types.is_integer_dtype(out[col]):
+            continue
+        name, _, scale = col.rpartition("_x")
+        values = out.pop(col).astype("float64")
+        if name and scale.isdigit():
+            out[name] = values / int(scale)
+        else:
+            out[col] = values
+    return out
+
+
+def decode_zone_daily(zone_daily: pd.DataFrame, zones: pd.DataFrame) -> pd.DataFrame:
+    """Float zone-day columns, with stylized wind and solar output added if absent.
+
+    Stylized output is the zone's daily capacity factor times its stylized capacity.
+    """
+    out = decode_integers(zone_daily)
+    for tech in ("wind", "solar"):
+        if f"{tech}_gen_mw" not in out:
+            cap = out["zone"].map(zones[f"{tech}_stylized_mw"]).fillna(0.0)
+            out[f"{tech}_gen_mw"] = out[f"{tech}_cf"].fillna(0.0) * cap
+    return out
 
 
 def load_weather_data(data_dir: str | Path, zone_set: str) -> WeatherData:
@@ -74,12 +119,14 @@ def load_weather_data(data_dir: str | Path, zone_set: str) -> WeatherData:
     if not (folder / "zone_daily.parquet").exists():
         raise FileNotFoundError(f"No weather-year data for {zone_set} in {root}")
     temps = root / "state_temperature_daily.parquet"
+    demand = root / "state_hourly_demand.parquet"
     return WeatherData(
         zone_set=zone_set,
         zone_daily=pd.read_parquet(folder / "zone_daily.parquet"),
         zones=pd.read_csv(folder / "zones.csv").set_index("zone"),
         group_peaks=pd.read_parquet(folder / "group_daily_peaks.parquet"),
         state_temperature=pd.read_parquet(temps) if temps.exists() else None,
+        state_demand=pd.read_parquet(demand) if demand.exists() else None,
     )
 
 
@@ -189,6 +236,28 @@ def _group_lookup(
     return lookup
 
 
+def coincident_demand_peak(data: WeatherData, zones: list[str]) -> pd.Series | None:
+    """Exact daily coincident demand peak of a set of zones, from hourly state demand.
+
+    Each zone's hourly demand is its ``state_demand_share`` of its state's series. Days
+    are local standard days in the UTC offset holding most of the zones' demand, and
+    only full days count. Returns None when hourly state demand is not available.
+    """
+    meta = data.zones
+    if data.state_demand is None or "state_demand_share" not in meta.columns:
+        return None
+    m = meta.loc[zones]
+    weights = m.groupby("st")["state_demand_share"].sum()
+    hourly = data.state_demand[list(weights.index.astype(str))]
+    total = hourly.to_numpy(dtype="float64") @ weights.to_numpy()
+    offset = int(m.groupby("utc_offset")["mean_demand_mw"].sum().idxmax())
+    day = (pd.DatetimeIndex(hourly.index) + pd.Timedelta(hours=offset)).floor("D")
+    grouped = pd.Series(total, index=day).groupby(level=0)
+    peak = grouped.max()[grouped.size() == 24]
+    peak.index = peak.index.rename("date")
+    return peak
+
+
 def aggregate_regions(
     data: WeatherData,
     region_map: dict[str, list[str]],
@@ -201,8 +270,9 @@ def aggregate_regions(
     weighted by existing capacity; temperature by mean demand. Mean net load uses
     the stylized wind and solar sized per transmission group, scaled to the given
     energy shares. Daily peaks do not add across zones: a region whose zones match a
-    hierarchy group exactly uses that group's coincident peak, otherwise the sum of
-    zone peaks (an upper bound).
+    hierarchy group exactly uses that group's coincident peaks. Otherwise the demand
+    peak is computed exactly from hourly state demand (when available) and the net-load
+    peak is the sum of zone peaks (an upper bound).
     """
     zones = data.zones
     model_zones = [z for zs in region_map.values() for z in zs]
@@ -245,7 +315,7 @@ def aggregate_regions(
             "solar_gen_mw",
         ]
     }
-    exact = {}
+    exact, exact_demand = {}, []
     for region, zs in members.items():
         demand = wide["demand_mean_mw"][zs].sum(axis=1)
         wind_gen = wide["wind_gen_mw"][zs].sum(axis=1) * wind_scale
@@ -278,7 +348,12 @@ def aggregate_regions(
             out["netload_peak_mw"][region] = p["netload_peak_mw"].astype(float)
             exact[region] = f"{level} {group}"
         else:
-            out["demand_peak_mw"][region] = wide["demand_peak_mw"][zs].sum(axis=1)
+            coincident = coincident_demand_peak(data, zs)
+            if coincident is None:
+                out["demand_peak_mw"][region] = wide["demand_peak_mw"][zs].sum(axis=1)
+            else:
+                out["demand_peak_mw"][region] = coincident.reindex(demand.index)
+                exact_demand.append(region)
             out["netload_peak_mw"][region] = wide["netload_peak_mw"][zs].sum(axis=1)
 
     daily = {k: pd.DataFrame(v) for k, v in out.items()}
@@ -288,7 +363,15 @@ def aggregate_regions(
     )
     notes = []
     approx = [r for r in members if r not in exact]
-    if approx:
+    if approx and set(approx) <= set(exact_demand):
+        notes.append(
+            "Daily net-load peaks for "
+            + ", ".join(approx)
+            + " are sums of zone peaks, an upper bound on the coincident peak (no "
+            "hierarchy group matches their zones). Their demand peaks are exact, "
+            "from hourly state demand."
+        )
+    elif approx:
         notes.append(
             "Daily peaks for "
             + ", ".join(approx)

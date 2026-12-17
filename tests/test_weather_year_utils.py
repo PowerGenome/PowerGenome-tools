@@ -310,6 +310,48 @@ needs_data = pytest.mark.skipif(
 )
 
 
+@needs_data
+@pytest.mark.parametrize("zone_set", ["z90", "z134"])
+def test_state_demand_gives_group_coincident_peaks(zone_set):
+    """Hourly state demand times zone shares reproduces every precomputed group peak."""
+    data = wy.load_weather_data(DATA_DIR, zone_set)
+    assert data.state_demand is not None
+    peaks = data.group_peaks
+    zones = data.zones
+    for (level, group), stored in peaks.groupby(["level", "group"]):
+        members = (
+            list(zones.index)
+            if level == "all"
+            else list(zones.index[zones[level].astype(str) == str(group)])
+        )
+        computed = wy.coincident_demand_peak(data, members)
+        stored = stored.set_index("date")["demand_peak_mw"]
+        diff = (computed.reindex(stored.index) - stored).abs()
+        # State series and stored peaks are each rounded to whole MW.
+        assert diff.max() <= 0.5 + 0.5 * len(members), (level, group, diff.max())
+
+
+@needs_data
+def test_unmatched_region_gets_exact_demand_peak():
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    western = data.zones[data.zones["interconnect"] == "western"].index
+    region = list(western[:5])  # not a hierarchy group
+    rd = wy.aggregate_regions(data, {"R": region, "S": list(western[5:])})
+    exact = wy.coincident_demand_peak(data, region).reindex(
+        rd.daily["demand_peak_mw"].index
+    )
+    pd.testing.assert_series_equal(
+        rd.daily["demand_peak_mw"]["R"], exact, check_names=False
+    )
+    zone_sum = (
+        data.zone_daily[data.zone_daily["zone"].isin(region)]
+        .groupby("date")["demand_peak_mw"]
+        .sum()
+    )
+    assert (exact <= zone_sum.reindex(exact.index) + len(region)).all()
+    assert any("demand peaks are exact" in n for n in rd.notes)
+
+
 @pytest.fixture(scope="module")
 def wecc():
     data = wy.load_weather_data(DATA_DIR, "z90")

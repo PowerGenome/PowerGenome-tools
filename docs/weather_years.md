@@ -112,10 +112,21 @@ precomputed for the default mix only.
 **Aggregation to model regions.** Demand, hydro and net load are summed over a region's
 zones. Wind and solar capacity factors are weighted by existing capacity, so a zone with a
 few megawatts doesn't count as much as one with gigawatts. Temperature is weighted by mean
-demand. Daily peaks don't add across zones. When a model region's zones match a hierarchy
-group exactly (a state, transmission group, NERC region, interconnect or the whole zone
-set), the script uses that group's precomputed coincident peak. Otherwise it uses the
-sum of zone peaks, an upper bound, and says so in the summary.
+demand.
+
+A region's daily peak is usually lower than the sum of its zones' daily peaks, because
+zones peak at different hours. When a model region's zones match a hierarchy group
+exactly (a state, transmission group, NERC region, interconnect or the whole zone set),
+the script uses that group's coincident peaks, computed from hourly data. For any other
+region:
+
+* **Demand peaks are exact.** Each zone's demand is a fixed share of its state's demand,
+  because ReEDS splits state demand among counties with fixed load participation factors.
+  The data include hourly demand for every state, so the script rebuilds the region's
+  hourly demand and takes the daily maximum.
+* **Net-load peaks are an upper bound.** Net load also depends on each zone's own hourly
+  wind and solar output, which isn't stored. The script adds up the zones' daily net-load
+  peaks, which overstates the coincident peak, and says so in the summary.
 
 ### Single-year typicality
 
