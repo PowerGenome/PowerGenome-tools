@@ -1,0 +1,37 @@
+# REGIONS
+# The 23 western-interconnect ReEDS z90 zones, each modeled as its own region.
+# Used as an example for scripts/select_weather_years.py.
+
+model_regions:
+  - WA_W
+  - WA_E
+  - OR_W
+  - OR_E
+  - CA_N
+  - CA_S
+  - CA_LA
+  - CA_SE
+  - ID_N
+  - ID_S
+  - MT_W
+  - MT_C
+  - NV_N
+  - NV_LV
+  - UT
+  - WY_W
+  - WY_E
+  - CO_W
+  - CO_E
+  - AZ_N
+  - AZ_S
+  - NM_W
+  - TX_EP
+
+# No aggregation: every model region is a z90 zone. To model the six ReEDS
+# transmission groups instead, list them in model_regions and map each to its
+# zones here, for example:
+#   CAISO: [CA_N, CA_S, CA_LA, CA_SE]
+region_aggregations: ~
+
+# Hours offset from UTC for the model time zone (Pacific).
+utc_offset: -8

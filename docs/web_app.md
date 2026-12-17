@@ -49,7 +49,8 @@ The guided workflow ensures you configure all necessary settings in the correct 
 6. **ESR Policies** - Configure Energy Share Requirements for state-level policies (optional)
 7. **Interconnection** - Configure default interconnection costs, generate resource group files for wind and solar, and review how region-level network costs are produced for export
 8. **Renewables Clustering** - Build renewables_clusters settings using demand shares and resource group LCOE tables
-9. **Export** - Generate and download complete settings YAML files
+9. **Weather Years** - Rank the weather years for your regions and choose `weather_year` (under development)
+10. **Export** - Generate and download complete settings YAML files
 
 Each step builds on the previous ones, with the Regions step being the foundation that determines how plants are aggregated and how model boundaries are defined.
 
@@ -606,7 +607,7 @@ You can work with the defaults in any combination:
 Each resource you add can optionally be tagged to a specific **planning year**. A **Planning Year** dropdown appears next to the "Add New-build Resource" and "Add Modified Resource" buttons. It is populated from the Model Years you entered in Step 2 (Model Setup), plus an "All (default)" option.
 
 * **All (default)**: The resource applies to every planning year. This is the base configuration written to `resources.yml`.
-* **Specific year** (e.g., 2030, 2035): The resource applies only to that year. Year-specific resources are embedded directly in `resources.yml` using PowerGenome's year-keyed settings format (see [Export](#step-9-export) for details).
+* **Specific year** (e.g., 2030, 2035): The resource applies only to that year. Year-specific resources are embedded directly in `resources.yml` using PowerGenome's year-keyed settings format (see [Export](#step-10-export) for details).
 
 Resources tagged to a specific year show a blue **year badge** (e.g., "2030") next to their name in the resource list.
 For standard (non-modified) resources, any inline attribute overrides are also shown directly in that same resource row so adjustments are visible at a glance (for example, battery `variable_o_m_mwh` and `variable_o_m_mwh_in`, which are $0 in ATB but we default to $0.15/MWh to prevent simultaneous charge/discharge in models).
@@ -1010,11 +1011,11 @@ These parquet files, along with accompanying JSON files containing generation pr
 * **Solar LCOE parquet**: Regional LCOE table for solar resources
 * **Onshore wind LCOE parquet**: Regional LCOE table for onshore wind resources
 * **Resource group JSON**: Resource group metadata (profiles + site maps)
-* **Network costs table (in app state)**: Region-to-region cost/loss/distance metrics, exported in Step 9 when available
+* **Network costs table (in app state)**: Region-to-region cost/loss/distance metrics, exported in Step 10 when available
 
 Both LCOE parquet files include a `dollar_year` column that records the dollar year of the cost figures, so each file declares its own dollar basis. The value is the same 2018 dollar year used in the network cost table and is fixed, so it does not follow the **Target USD Year** from Step 2. PowerGenome applies `dollar_year_adjustment.csv` during extraction to reach your target dollar year.
 
-The generated resource-group files are automatically included in the final export: the Export step (Step 9) places them in a region-specific folder (for example `resource_groups_10r_eastern-western_nercr`) inside the downloaded settings ZIP, next to `settings/`. The `data.yml` in that ZIP lists the folder as the first `RESOURCE_GROUPS` entry (new-build wind/solar), alongside the existing resource groups. Downloading the ZIP from this tab is **optional** — use it only if you want the files standalone. See the [Downloading Input Data](#downloading-input-data) section in Step 9 for details.
+The generated resource-group files are automatically included in the final export: the Export step (Step 10) places them in a region-specific folder (for example `resource_groups_10r_eastern-western_nercr`) inside the downloaded settings ZIP, next to `settings/`. The `data.yml` in that ZIP lists the folder as the first `RESOURCE_GROUPS` entry (new-build wind/solar), alongside the existing resource groups. Downloading the ZIP from this tab is **optional** — use it only if you want the files standalone. See the [Downloading Input Data](#downloading-input-data) section in Step 10 for details.
 
 ### Upload Pre-calculated LCOE Files
 
@@ -1087,7 +1088,7 @@ When expanded, the app shows side-by-side wind and solar model-region maps. Regi
 
 * Capacity overrides let users increase or decrease included capacity per region within the available regional range.
 * Override values are session-only and autosaved in app state while the page remains open.
-* **Recalculate** reruns the full Step 8 computation using current overrides and refreshes the generated `renewables_clusters` output used by Step 9 export.
+* **Recalculate** reruns the full Step 8 computation using current overrides and refreshes the generated `renewables_clusters` output used by Step 10 export.
 
 ### How Renewables Clusters Are Computed
 
@@ -1109,7 +1110,7 @@ When expanded, the app shows side-by-side wind and solar model-region maps. Regi
   For each model region, one row shows four charts: wind aggregated CPAs, wind individual CPAs, solar aggregated CPAs, and solar individual CPAs.
   All charts use cumulative capacity (MW) on the x-axis and LCOE on the y-axis.
   Aggregated bars represent final groups formed by weighted quantile binning followed by agglomerative clustering within each bin, using that region/technology's `renewables_clusters` settings.
-* **Export**: The `renewables_clusters` list is written into `resources.yml` during Step 9. Bin entries include integer `q` values derived from regional MW / `mw_per_bin` (rounded to nearest integer). During the transition, output still includes `mw_per_bin` for compatibility.
+* **Export**: The `renewables_clusters` list is written into `resources.yml` during Step 10. Bin entries include integer `q` values derived from regional MW / `mw_per_bin` (rounded to nearest integer). During the transition, output still includes `mw_per_bin` for compatibility.
 
 ### Interpreting Aggregated vs Individual Curves
 
@@ -1117,7 +1118,69 @@ When expanded, the app shows side-by-side wind and solar model-region maps. Regi
 * **Aggregated CPA curves** show grouped resources that align with the `renewables_clusters` binning concept, making it easier to compare the clustered representation against the underlying site-level shape.
 * Plots refresh whenever renewables clusters are recomputed (for example, after changing demand shares, average resource sizes, or budgets and running compute again).
 
-## Step 9: Export
+## Step 9: Weather Years
+
+PowerGenome reads hourly demand and wind, solar and hydro profiles for the years in
+`weather_year` (`data.yml`). Each added year adds 8,760 hourly rows.
+This optional step helps you pick them for the model regions defined in
+Step 1. See [Weather-Year Selection](weather_years.md) for the method.
+
+!!! warning "Wind and solar come only from existing plants"
+    A model region with no existing wind or solar capacity has no profile for that
+    technology. It is left out of that region's scores and event counts, and the region's
+    net load has no output from it. The results name any such regions.
+
+1. Set the options, or keep the defaults:
+    * **Largest set of years**: the biggest set to search, from 1 to 4 years (default 3).
+    * Under **Advanced** (collapsed by default):
+        * **Wind share** and **solar share**: the stylized wind and solar energy, as a
+          percent of demand, used for net load (defaults 25% and 30%). Each is placed only
+          in zones with existing capacity for it.
+        * **Recent-year weight**: weights in the climatology that years are scored against
+          rise steadily across all years, from 2007 to 2023; this sets how many times 2023
+          counts relative to 2007 (default 1, equal weights).
+        * **Spread weight**: how sets of two or more years are scored, from 0 to 1 (default
+          0.5). At 0 only the set's average counts; at 1 only how well its year-to-year
+          variation matches the full record's. Single-year rankings don't use it.
+        * **Candidate years**: rank and combine only these years, for example to leave
+          out early years (default all 15). Every year still counts in the all-year
+          average they are scored against, and in event counts and extreme weeks.
+        * **Must-include years**: years every set must contain, for example a year with
+          a known stress event. The other slots go to the best-scoring years. They must
+          be among the candidate years.
+        * **Check robustness across settings** (on by default): also scores every set
+          under 9 combinations of spread weight and recent-year weight, and shows the
+          set whose worst case is closest to the best. Adds a few seconds.
+2. Click **Rank weather years**. The app loads the daily data for the current zone set and
+   ranks the years in a few seconds.
+3. Review the results:
+    * **Recommended**: the most typical single year and the best 2- and 3-year sets. Each
+      card shows the set's score, its event coverage, which of the system's worst weeks
+      it contains, and how many other sets score within 2%. With must-include years, it
+      also shows how much worse the set scores than the best without them. With the
+      robustness check on, a dashed **Most robust** card follows any best set that a
+      different set beats on worst-case regret.
+    * **Single-year ranking**: every year's score (lower is more typical), with and without
+      temperature, and its worst region.
+    * **Best sets of years**: the top five sets of each size.
+    * **Robustness across settings**: the most robust sets of each size, with their
+      worst-case and mean regret, settings won and rank under your settings.
+    * **Extreme weeks to consider**: the system's worst peak, summer, winter and after-hydro
+      weeks, and each region's worst week.
+    * **Context and caveats**: hydro by year, heat days on the 1998–2024 record, and the
+      method's limits.
+4. Click **Use** on a year or set, or type years into **Weather years for `data.yml`**. The
+   preview shows the line that will be written, such as `weather_year: [2011, 2021]`, and
+   flags years that are not available.
+
+**Download report and CSVs (ZIP)** saves `summary.md` and the CSV tables. If you change
+the model regions or the zone set after ranking, the step says so; rank again to update the
+results. The chosen years are saved in `workflow_state.yml`.
+
+When the field is blank, the exported `data.yml` keeps the commented
+`# weather_year: 2012` example, and PowerGenome uses all 15 years.
+
+## Step 10: Export
 
 The Export step generates complete PowerGenome settings files based on all previous configuration steps.
 
@@ -1142,12 +1205,13 @@ match your local data installation before running a model. The generated
 #### Settings Parameters to Be Aware Of
 
 Two optional PowerGenome settings in the generated files can significantly
-affect memory use and runtime. Both appear in the generated files only as
-commented examples, and neither is required for a default export. Leaving
+affect memory use and runtime. Neither is required for a default export:
+`clustering_n_jobs` appears only as a commented example, and `weather_year` is
+set only if you chose years in Step 9. Leaving
 `weather_year` unset is not the same as picking one year: PowerGenome then uses
 every weather year in the data.
 
-* **`weather_year`** (in `data.yml`) - Selects the weather year used for renewable generation profiles and hourly demand. Accepts a single int (e.g. `2012`) or a list of ints (e.g. `[2012, 2013]`). The current data covers the 15 ReEDS weather years, 2007-2013 and 2016-2023; there is no 2014 or 2015. If `weather_year` is not set, PowerGenome uses all 15 years, roughly twice the hourly rows of the previous 7-year data. A single year keeps profiles and demand at 8,760 hourly rows per site/region; listing multiple years concatenates the data (N × 8,760 rows), which increases PowerGenome's memory use, creates larger intermediate files, and lengthens processing and solver runtime. The generated `data.yml` includes a commented `# weather_year: 2012` example.
+* **`weather_year`** (in `data.yml`) - Selects the weather year used for renewable generation profiles and hourly demand. Accepts a single int (e.g. `2012`) or a list of ints (e.g. `[2012, 2013]`). The current data covers the 15 ReEDS weather years, 2007-2013 and 2016-2023; there is no 2014 or 2015. If `weather_year` is not set, PowerGenome uses all 15 years, roughly twice the hourly rows of the previous 7-year data. A single year keeps profiles and demand at 8,760 hourly rows per site/region; listing multiple years concatenates the data (N × 8,760 rows), which increases PowerGenome's memory use, creates larger intermediate files, and lengthens processing and solver runtime. The generated `data.yml` sets it to the years chosen in [Step 9](#step-9-weather-years), or includes a commented `# weather_year: 2012` example when none were chosen. See [Weather-Year Selection](weather_years.md) for the method.
 * **`clustering_n_jobs`** (in `data.yml`) - Controls how many parallel jobs (processes) PowerGenome uses when clustering new-build renewable profiles across model regions. The default is 1 (serial). Increasing it toward your machine's core count speeds up clustering substantially; however, each parallel job loads its own copy of the profile data, so peak memory use grows roughly in proportion to the number of jobs.
 
 #### Download All ZIP Structure

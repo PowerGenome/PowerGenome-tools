@@ -179,6 +179,107 @@
             gap: 6px;
         }
 
+        .wy-advanced { margin-top: 10px; }
+        .wy-advanced > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+        .wy-advanced > .wy-options { margin-top: 8px; }
+        .wy-candidates { grid-column: 1 / -1; }
+        .wy-options {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 12px;
+        }
+
+        .wy-preview {
+            margin-top: 6px;
+            font-family: monospace;
+            font-size: 13px;
+            color: #333;
+        }
+
+        .wy-preview.error {
+            color: #b00020;
+            font-family: inherit;
+        }
+
+        .wy-cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 10px;
+            margin: 8px 0 4px;
+        }
+
+        .wy-card {
+            border: 1px solid #d0d7de;
+            border-radius: 6px;
+            padding: 10px;
+            background: #fafbfc;
+        }
+
+        .wy-card .wy-years {
+            font-size: 18px;
+            font-weight: 600;
+            margin: 2px 0 4px;
+        }
+
+        .wy-card .wy-meta {
+            font-size: 12px;
+            color: #555;
+            margin-bottom: 8px;
+        }
+
+        .wy-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+            margin-top: 6px;
+        }
+
+        .wy-table th,
+        .wy-table td {
+            border-bottom: 1px solid #e5e7eb;
+            padding: 4px 6px;
+            text-align: right;
+        }
+
+        .wy-table th:first-child,
+        .wy-table td:first-child,
+        .wy-table .left {
+            text-align: left;
+        }
+
+        .wy-table tr.wy-chosen td {
+            background: #eef6ff;
+        }
+
+        .btn.btn-small {
+            padding: 2px 10px;
+            font-size: 12px;
+        }
+
+        .status.warning {
+            background: #fff8e1;
+            color: #7a5a00;
+            border-color: #e0a800;
+        }
+
+        .wy-vre-source {
+            margin: 10px 0 0;
+            padding: 8px 12px;
+            border-left: 3px solid #e0a800;
+            background: #fff8e1;
+            font-size: 13px;
+        }
+
+        .wy-card-robust {
+            border-style: dashed;
+        }
+
+        .wy-notes {
+            font-size: 12px;
+            color: #555;
+            margin: 6px 0 0 18px;
+        }
+
         .nav-step .step-num {
             display: inline-flex;
             align-items: center;
@@ -1763,7 +1864,8 @@
             <div class="nav-step" onclick="goToStep(6)"><span class="step-num">6</span> ESR Policies</div>
             <div class="nav-step" onclick="goToStep(7)"><span class="step-num">7</span> Interconnection</div>
             <div class="nav-step" onclick="goToStep(8)"><span class="step-num">8</span> Renewables</div>
-            <div class="nav-step" onclick="goToStep(9)"><span class="step-num">9</span> Export</div>
+            <div class="nav-step" onclick="goToStep(9)"><span class="step-num">9</span> Weather Years</div>
+            <div class="nav-step" onclick="goToStep(10)"><span class="step-num">10</span> Export</div>
         </div>
         <a href="https://powergenome.github.io/PowerGenome-tools/" target="_blank" rel="noopener noreferrer" class="nav-docs-link">Docs ↗</a>
     </div>
@@ -2841,7 +2943,7 @@
                         style="margin-top: 8px;">Download ZIP (optional)</button>
                     <div style="font-size: 12px; color: var(--text-muted); line-height: 1.5; margin-top: 8px;">
                         Downloading the ZIP here is optional — the generated resource-group files are
-                        automatically included in the final export: the Export step (Step 9) places them
+                        automatically included in the final export: the Export step (Step 10) places them
                         in a region-specific folder (for example <code>resource_groups_2r_eastern-western_nercr</code>)
                         inside the downloaded settings ZIP, and <code>data.yml</code>'s
                         <code>RESOURCE_GROUPS</code> lists that folder as its first entry. Download here only
@@ -3013,7 +3115,7 @@
 
                 <div class="step-footer">
                     <button class="btn btn-secondary" onclick="goToStep(7)">&larr; Back</button>
-                    <button class="btn btn-primary" onclick="goToStep(9)">Next: Export &rarr;</button>
+                    <button class="btn btn-primary" onclick="goToStep(9)">Next: Weather Years &rarr;</button>
                 </div>
 
                 <div class="section renewables-plot-results">
@@ -3025,8 +3127,121 @@
             </div>
         </div>
 
-        <!-- Step 9: Export -->
+        <!-- Step 9: Weather Years -->
         <div id="step-9" class="step-pane">
+            <div class="centered-step">
+                <div class="step-header">
+                    <h2>Weather Years (Under Development)</h2>
+                </div>
+
+                <p>
+                    PowerGenome reads demand and wind, solar and hydro profiles for the weather years in
+                    <code>weather_year</code> (<code>data.yml</code>). Every added year adds 8,760 hourly rows.
+                    This step ranks the 15 weather years
+                    (2007&ndash;2013 and 2016&ndash;2023) by how typical each is in your model regions,
+                    finds the best sets of a few years, and lists the worst net-load weeks.
+                    <a href="https://powergenome.github.io/PowerGenome-tools/weather_years/" target="_blank" rel="noopener noreferrer">How it works</a>
+                </p>
+
+                <div id="weatherYearStatus" class="status info" style="display: none;"></div>
+
+                <div class="section">
+                    <label>Options</label>
+                    <div class="wy-options">
+                        <div>
+                            <label for="weatherYearMaxSize">Largest set of years</label>
+                            <select id="weatherYearMaxSize">
+                                <option value="1">1 year</option>
+                                <option value="2">2 years</option>
+                                <option value="3" selected>3 years</option>
+                                <option value="4">4 years</option>
+                            </select>
+                        </div>
+                    </div>
+                    <details id="weatherYearAdvanced" class="wy-advanced">
+                        <summary>Advanced</summary>
+                        <div class="wy-options">
+                            <div>
+                                <label for="weatherYearWindShare" style="display:flex; gap:6px; align-items:center;">
+                                    Wind share (%)
+                                    <span class="info-icon"
+                                        data-tooltip="Stylized wind and solar energy, as shares of demand, used to compute net load. Each is placed only in zones with existing capacity for it.">?</span>
+                                </label>
+                                <input type="number" id="weatherYearWindShare" min="0" max="100" step="5" value="25" />
+                            </div>
+                            <div>
+                                <label for="weatherYearSolarShare">Solar share (%)</label>
+                                <input type="number" id="weatherYearSolarShare" min="0" max="100" step="5" value="30" />
+                            </div>
+                            <div>
+                                <label for="weatherYearRecentWeight" style="display:flex; gap:6px; align-items:center;">
+                                    Recent-year weight
+                                    <span class="info-icon"
+                                        data-tooltip="Weights rise steadily across all years, from 2007 to 2023, in the climatology years are scored against. This sets how many times 2023 counts relative to 2007; 1 weights all years equally. Recent years have more heat days.">?</span>
+                                </label>
+                                <input type="number" id="weatherYearRecentWeight" min="1" max="10" step="0.5" value="1" />
+                            </div>
+                            <div>
+                                <label for="weatherYearSpreadWeight" style="display:flex; gap:6px; align-items:center;">
+                                    Spread weight
+                                    <span class="info-icon"
+                                        data-tooltip="Scoring sets of two or more years: 0 counts only how close the set's average is to the all-year average; 1 counts only how well the set's year-to-year variation matches the full record's. 0.5 counts both equally. Single-year rankings don't use it.">?</span>
+                                </label>
+                                <input type="number" id="weatherYearSpreadWeight" min="0" max="1" step="0.1" value="0.5" />
+                            </div>
+                            <div class="wy-candidates">
+                                <label for="weatherYearCandidates" style="display:flex; gap:6px; align-items:center;">
+                                    Candidate years
+                                    <span class="info-icon"
+                                        data-tooltip="Only these years are ranked and combined into sets, for example to leave out early years. Every year still counts in the all-year average they are scored against, and in event counts and extreme weeks. Leave blank for all 15 years.">?</span>
+                                </label>
+                                <input type="text" id="weatherYearCandidates" placeholder="All 15 years, or e.g. 2016 2017 2018 2019 2020 2021 2022 2023" />
+                            </div>
+                            <div class="wy-candidates">
+                                <label for="weatherYearRequired" style="display:flex; gap:6px; align-items:center;">
+                                    Must-include years
+                                    <span class="info-icon"
+                                        data-tooltip="Every set includes these years, for example a year with a known stress event, and the remaining slots are filled with the best-scoring years. Results show how much worse each set scores than the best set without the requirement. Must be among the candidate years.">?</span>
+                                </label>
+                                <input type="text" id="weatherYearRequired" placeholder="None, or e.g. 2022" />
+                            </div>
+                            <div class="wy-candidates">
+                                <label style="display:flex; gap:6px; align-items:center;">
+                                    <input type="checkbox" id="weatherYearRobustness" checked />
+                                    Check robustness across settings
+                                    <span class="info-icon"
+                                        data-tooltip="Also scores every set under 9 settings (spread weight 0.25, 0.5, 0.75 times recent-year weight 1x, 2x, 4x) and shows the set whose worst case is closest to the best. Adds a few seconds.">?</span>
+                                </label>
+                            </div>
+                        </div>
+                    </details>
+                    <p class="wy-vre-source">
+                        <strong>Wind and solar profiles come only from existing plants.</strong>
+                        A model region with no existing wind or solar capacity has no profile for that
+                        technology: it is left out of the region's scores, and the region's net load has
+                        no output from it. The results list any such regions.
+                    </p>
+                    <button class="btn btn-primary" id="runWeatherYearsBtn" type="button" style="margin-top: 10px;">
+                        Rank weather years</button>
+                </div>
+
+                <div id="weatherYearResults"></div>
+
+                <div class="section">
+                    <label for="weatherYearSelection">Weather years for <code>data.yml</code></label>
+                    <input type="text" id="weatherYearSelection" placeholder="e.g. 2018, or 2011, 2021 (leave blank for all 15 years)" />
+                    <div id="weatherYearPreview" class="wy-preview">Not set: PowerGenome will use all 15 years.</div>
+                </div>
+
+                <div class="step-footer">
+                    <button class="btn btn-secondary" onclick="goToStep(8)">&larr; Back</button>
+                    <button class="btn btn-primary" onclick="goToStep(10)">Next: Export &rarr;</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Step 10: Export -->
+        <div id="step-10" class="step-pane">
             <div class="centered-step">
                 <div class="step-header">
                     <h2>Export Settings</h2>
@@ -3066,15 +3281,15 @@
                     💡 <strong>Tip:</strong> Two settings in the generated files affect
                     memory and runtime. <code>weather_year</code> in <code>data.yml</code>
                     picks the weather year(s) used for renewable profiles and demand
-                    (2007&ndash;2013 and 2016&ndash;2023; there is no 2014 or 2015). It is
-                    commented out in the generated file, and if it stays unset PowerGenome uses
+                    (2007&ndash;2013 and 2016&ndash;2023; there is no 2014 or 2015). It is set
+                    from the Weather Years step (Step 9); if it stays unset PowerGenome uses
                     all 15 years. Set one year, or a short list, to limit memory use and processing time.
                     <code>clustering_n_jobs</code> in <code>data.yml</code> parallelizes new-build
                     renewable profile clustering — more jobs run faster but use more memory.
                 </div>
 
                 <div class="step-footer">
-                    <button class="btn btn-secondary" onclick="goToStep(8)">&larr; Back</button>
+                    <button class="btn btn-secondary" onclick="goToStep(9)">&larr; Back</button>
                     <div></div>
                 </div>
             </div>
@@ -3121,6 +3336,11 @@
                         window.appMap.invalidateSize(false);
                     }
                 }, 100);
+            }
+
+            // Weather Years step: refresh the preview and flag stale results
+            if (stepNum === 9 && window.refreshWeatherYearStep) {
+                window.refreshWeatherYearStep();
             }
 
             // ESR step: load data on first access

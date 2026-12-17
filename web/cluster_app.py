@@ -82,6 +82,7 @@ from visualization_utils import (
     GROUP_OUTLINE_COLORS,
     lighten_color,
 )
+import weather_year_utils as wy
 
 # ============================================================================
 # Global State
@@ -292,6 +293,12 @@ class AppState:
         # refresh it when regions change while preserving custom user names.
         self.resource_group_name_default = ""
 
+        # Weather years (Step 9)
+        self.weather_data = None  # wy.WeatherData for weather_data_zone_set
+        self.weather_data_zone_set = None
+        self.weather_selection = None  # last wy.Selection
+        self.weather_selection_key = None  # zone set and regions it was run for
+
 
 state = AppState()
 
@@ -318,7 +325,7 @@ WORKFLOW_STATE_VERSION = 1
 # The generated data.yml references input data that is published on Zenodo from
 # the PowerGenome-data repo (https://github.com/gschivley/PowerGenome-data).
 # There are three Zenodo deposits. This block is the single place to update;
-# the Step 9 UI
+# the Step 10 UI
 # section and the DATA_SOURCES.md bundled in the export ZIP are both rendered
 # from it.
 
@@ -326,7 +333,7 @@ WORKFLOW_STATE_VERSION = 1
 DATA_ROOT_EXAMPLE = "~/PowerGenome-data"
 
 # Reference page for PowerGenome's `download_zenodo_data` CLI, linked from both
-# the Step 9 UI section and the generated DATA_SOURCES.md.
+# the Step 10 UI section and the generated DATA_SOURCES.md.
 ZENODO_CLI_REFERENCE_URL = (
     "https://powergenome.github.io/PowerGenome/latest/reference/cli/"
     "#download_zenodo_data"
@@ -334,7 +341,7 @@ ZENODO_CLI_REFERENCE_URL = (
 
 # Prefix of the region-specific folder name used for the new-build wind/solar
 # resource groups generated in Step 7. The folder lives inside the final
-# Export (Step 9) ZIP next to `settings` and is named after the region setup
+# Export (Step 10) ZIP next to `settings` and is named after the region setup
 # (e.g. resource_groups_10r_eastern-western_nercr). Unlike the Zenodo
 # deposits, it does not live under ~/PowerGenome-data.
 WEB_APP_RESOURCE_GROUPS_FOLDER = "resource_groups"
@@ -471,12 +478,12 @@ DATA_VERSIONING_NOTES = (
     "Zenodo for changed files before reusing it."
 )
 
-# Explains where the RESOURCE_GROUPS entries come from. Shown in the Step 9
+# Explains where the RESOURCE_GROUPS entries come from. Shown in the Step 10
 # section and the bundled DATA_SOURCES.md.
 NEW_BUILD_RESOURCE_GROUPS_NOTE = (
     "The new-build wind/solar resource groups are generated in Step 7 "
     "(Interconnection) of this web app and are included automatically in the "
-    "final Export (Step 9) ZIP, inside a region-specific folder placed next to "
+    "final Export (Step 10) ZIP, inside a region-specific folder placed next to "
     "the `settings` folder (for example `resource_groups_10r_eastern-western_"
     "nercr`). That folder is the first RESOURCE_GROUPS entry in data.yml — no "
     "manual download or extra folder setup is needed. The second entry points "
@@ -485,7 +492,7 @@ NEW_BUILD_RESOURCE_GROUPS_NOTE = (
 )
 
 # Explains the `download_zenodo_data` alternative to downloading files by hand.
-# Shared by the Step 9 section and the bundled DATA_SOURCES.md.
+# Shared by the Step 10 section and the bundled DATA_SOURCES.md.
 ZENODO_CLI_NOTE = (
     "PowerGenome's `download_zenodo_data` CLI fetches a deposit's files "
     "concurrently, resumes interrupted transfers, and verifies each file's MD5 "
@@ -517,7 +524,7 @@ def render_inline_code_html(text):
     """Escape *text* and turn Markdown-style ``code`` spans into <code> elements.
 
     The shared plain-text notes use backticks so the Markdown output reads well;
-    the Step 9 HTML pane needs the same spans as markup instead of literal
+    the Step 10 HTML pane needs the same spans as markup instead of literal
     backticks.
     """
     parts = []
@@ -625,7 +632,7 @@ def render_data_sources_md(resource_group_folder=None):
 
 
 def render_data_sources_html(resource_group_folder=None):
-    """Render the download instructions as an HTML fragment for Step 9.
+    """Render the download instructions as an HTML fragment for Step 10.
 
     ``resource_group_folder`` is passed through to the example snippet (see
     ``build_data_yml_snippet``); defaults to the constant.
@@ -709,7 +716,7 @@ def render_data_sources_html(resource_group_folder=None):
 
 
 def populate_data_sources_section():
-    """Populate the Step 9 data-download guidance section from DATA_SOURCES.
+    """Populate the Step 10 data-download guidance section from DATA_SOURCES.
 
     Uses the live Step 7 region name so the example snippet's second
     RESOURCE_GROUPS folder reflects the user's current setting.
@@ -788,6 +795,15 @@ _WORKFLOW_FORM_IDS = (
     "renewablesWindBudgetCount",
     "renewablesSolarBudgetCount",
     "showTransmissionLines",
+    "weatherYearMaxSize",
+    "weatherYearWindShare",
+    "weatherYearSolarShare",
+    "weatherYearRecentWeight",
+    "weatherYearSpreadWeight",
+    "weatherYearCandidates",
+    "weatherYearRequired",
+    "weatherYearRobustness",
+    "weatherYearSelection",
 )
 
 
@@ -9288,6 +9304,422 @@ def generate_model_definition_settings():
     return yaml.dump(out, default_flow_style=False, sort_keys=False)
 
 
+# ============================================================================
+# Weather years (Step 9)
+# ============================================================================
+
+WEATHER_YEAR_DATA_DIR = "./data/weather_years"
+WEATHER_YEARS = [y for y in range(2007, 2024) if y not in (2014, 2015)]
+
+
+def set_weather_year_status(message, status_type="info"):
+    el = document.getElementById("weatherYearStatus")
+    if el:
+        el.textContent = message
+        el.className = f"status {status_type}"
+        el.style.display = "block" if message else "none"
+
+
+def _weather_region_map():
+    """Model region -> zones from Step 1, or None when no regions are defined."""
+    if state.region_aggregations:
+        return {
+            str(region): [str(ba) for ba in bas]
+            for region, bas in state.region_aggregations.items()
+        }
+    if state.selected_bas:
+        return {str(ba): [str(ba)] for ba in sorted(state.selected_bas)}
+    return None
+
+
+def _weather_region_key(region_map):
+    regions = tuple(sorted((r, tuple(sorted(z))) for r, z in region_map.items()))
+    return (state.zone_set, regions)
+
+
+def _weather_number(element_id, default, low, high):
+    el = document.getElementById(element_id)
+    try:
+        value = float(el.value)
+    except (AttributeError, TypeError, ValueError):
+        return default
+    if not math.isfinite(value):
+        return default
+    return min(max(value, low), high)
+
+
+def selected_weather_years():
+    """Years typed in Step 9, or None when blank. Raises ValueError if invalid."""
+    el = document.getElementById("weatherYearSelection")
+    text = getattr(el, "value", "") if el is not None else ""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return wy.parse_weather_years(text, WEATHER_YEARS) or None
+
+
+def candidate_weather_years():
+    """Candidate years from Step 9's Advanced section, or None when blank."""
+    el = document.getElementById("weatherYearCandidates")
+    text = getattr(el, "value", "") if el is not None else ""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        return wy.parse_weather_years(text, WEATHER_YEARS) or None
+    except ValueError as exc:
+        raise ValueError(f"Candidate years: {exc}") from None
+
+
+def required_weather_years():
+    """Must-include years from Step 9's Advanced section, or None when blank."""
+    el = document.getElementById("weatherYearRequired")
+    text = getattr(el, "value", "") if el is not None else ""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        return wy.parse_weather_years(text, WEATHER_YEARS) or None
+    except ValueError as exc:
+        raise ValueError(f"Must-include years: {exc}") from None
+
+
+def _weather_checkbox(element_id, default=True):
+    el = document.getElementById(element_id)
+    value = getattr(el, "checked", default) if el is not None else default
+    return value if isinstance(value, bool) else default
+
+
+def update_weather_year_preview(event=None):
+    preview = document.getElementById("weatherYearPreview")
+    if preview is None:
+        return
+    try:
+        years = selected_weather_years()
+    except ValueError as exc:
+        preview.textContent = str(exc)
+        preview.className = "wy-preview error"
+        return
+    preview.className = "wy-preview"
+    preview.textContent = (
+        wy.weather_year_setting(years)
+        if years
+        else "Not set: PowerGenome will use all 15 years."
+    )
+
+
+def use_weather_years(text):
+    el = document.getElementById("weatherYearSelection")
+    if el is not None:
+        el.value = str(text)
+    update_weather_year_preview()
+
+
+def refresh_weather_year_step(*_args):
+    """Update the preview and say whether the last ranking matches the regions."""
+    update_weather_year_preview()
+    region_map = _weather_region_map()
+    if state.weather_selection is None:
+        if region_map:
+            set_weather_year_status(
+                f"Click Rank weather years to compare years for your "
+                f"{len(region_map)} model region(s).",
+                "info",
+            )
+        else:
+            set_weather_year_status(
+                "Define model regions in Step 1, then rank weather years.", "info"
+            )
+    elif (
+        not region_map or _weather_region_key(region_map) != state.weather_selection_key
+    ):
+        set_weather_year_status(
+            "Model regions or the zone set changed since this ranking. Rank again.",
+            "warning",
+        )
+
+
+async def _load_weather_data(zone_set):
+    if state.weather_data is not None and state.weather_data_zone_set == zone_set:
+        return state.weather_data
+    base = f"{WEATHER_YEAR_DATA_DIR}/{zone_set}"
+    zone_daily = await _fetch_parquet_df(f"{base}/zone_daily.parquet")
+    zones = (await _fetch_csv_df(f"{base}/zones.csv")).set_index("zone")
+    peaks = await _fetch_parquet_df(f"{base}/group_daily_peaks.parquet")
+    try:
+        temps = await _fetch_parquet_df(
+            f"{WEATHER_YEAR_DATA_DIR}/state_temperature_daily.parquet"
+        )
+    except Exception:
+        temps = None
+    try:
+        demand = await _fetch_parquet_df(
+            f"{WEATHER_YEAR_DATA_DIR}/state_hourly_demand.parquet"
+        )
+    except Exception:
+        demand = None
+    data = wy.WeatherData(zone_set, zone_daily, zones, peaks, temps, demand)
+    state.weather_data, state.weather_data_zone_set = data, zone_set
+    return data
+
+
+def _wy_fmt(value, spec):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return "&ndash;"
+    return "&ndash;" if not math.isfinite(value) else format(value, spec)
+
+
+def _wy_years_text(years):
+    return ", ".join(str(int(y)) for y in years)
+
+
+def _wy_use_button(years):
+    text = html.escape(_wy_years_text(years), quote=True)
+    return (
+        f'<button class="btn btn-secondary btn-small" type="button" '
+        f"onclick=\"useWeatherYears('{text}')\">Use</button>"
+    )
+
+
+def weather_year_results_html(sel):
+    """HTML for the Step 9 results: best sets, rankings, extreme weeks, context."""
+    esc = html.escape
+    n_years = len(sel.years)
+    parts = [f'<div class="status warning">{esc(m)}</div>' for m in sel.messages]
+    vre_note = wy.vre_coverage_note(sel.region_data)
+    if vre_note:
+        parts.append(f'<div class="status warning wy-vre-note">{esc(vre_note)}</div>')
+    parts.append(
+        '<div class="section"><label>Recommended</label><div class="wy-cards">'
+    )
+    flag_text = (
+        ("has_worst_max_hourly_net_load", "worst peak week"),
+        ("has_worst_mean_net_load", "worst energy week"),
+        ("has_worst_mean_net_load_after_hydro", "worst week after hydro"),
+    )
+    best = sel.subsets[sel.subsets["rank"] == 1].sort_values("n_years")
+    robust = wy.robust_picks(sel).set_index("n_years")
+    for row in best.to_dict("records"):
+        n = int(row["n_years"])
+        has = [text for col, text in flag_text if row.get(col)]
+        details = [f"Score {row['score']:.3f}"] + wy.set_details(
+            row, n_years, sel.near_ties.get(n)
+        )
+        parts.append(
+            '<div class="wy-card">'
+            f'<div class="wy-meta">{esc(wy.set_label(n, sel.required))}</div>'
+            f'<div class="wy-years">{_wy_years_text(row["weather_years"])}</div>'
+            f'<div class="wy-meta">{esc("; ".join(details))}'
+            + (f"<br>Includes the system's {', '.join(has)}" if has else "")
+            + f"</div>{_wy_use_button(row['weather_years'])}</div>"
+        )
+        if n in robust.index:
+            r = robust.loc[n]
+            parts.append(
+                '<div class="wy-card wy-card-robust">'
+                f'<div class="wy-meta">Most robust {n}-year set</div>'
+                f'<div class="wy-years">{_wy_years_text(r["weather_years"])}</div>'
+                f'<div class="wy-meta">At most {r["max_regret"]:.1%} worse than the best '
+                f'across {int(r["settings"])} settings ({r["mean_regret"]:.1%} on average); '
+                f'rank {int(r["default_rank"])} under your settings</div>'
+                f"{_wy_use_button(r['weather_years'])}</div>"
+            )
+    parts.append("</div></div>")
+
+    parts.append(
+        '<details class="section" open><summary><strong>Single-year ranking</strong>'
+        "</summary>"
+        '<table class="wy-table"><thead><tr><th>Rank</th><th>Year</th><th>Score</th>'
+        '<th>Without temperature</th><th class="left">Worst region (score)</th><th></th>'
+        "</tr></thead><tbody>"
+    )
+    for r in sel.ranking.to_dict("records"):
+        parts.append(
+            f"<tr><td>{int(r['rank'])}</td><td>{int(r['year'])}</td>"
+            f"<td>{_wy_fmt(r['score'], '.2f')}</td><td>{_wy_fmt(r['score_no_temp'], '.2f')}</td>"
+            f'<td class="left">{esc(str(r["worst_region"]))} '
+            f"({_wy_fmt(r['worst_region_score'], '.2f')})</td>"
+            f"<td>{_wy_use_button([r['year']])}</td></tr>"
+        )
+    parts.append(
+        '</tbody></table><p class="wy-notes">Lower is more typical: the demand-weighted '
+        "mean over model regions of each year's standardized difference from the all-year "
+        "climatology of demand, wind and solar CF, hydro, net load and temperature.</p>"
+        "</details>"
+    )
+
+    has_cost = "vs_unconstrained" in sel.subsets
+    parts.append(
+        '<details class="section" open><summary><strong>Best sets of years</strong></summary>'
+        '<table class="wy-table"><thead><tr><th>Years</th><th>Rank</th><th>Score</th>'
+        "<th>Mean error</th><th>Spread error</th><th>Regions' worst week included</th>"
+        "<th>Event coverage</th>"
+        + ("<th>vs. best without</th>" if has_cost else "")
+        + "<th></th></tr></thead><tbody>"
+    )
+    for r in sel.subsets.to_dict("records"):
+        parts.append(
+            f"<tr><td>{_wy_years_text(r['weather_years'])}</td><td>{int(r['rank'])}</td>"
+            f"<td>{_wy_fmt(r['score'], '.3f')}</td><td>{_wy_fmt(r['mean_error'], '.3f')}</td>"
+            f"<td>{_wy_fmt(r['spread_error'], '.3f')}</td>"
+            f"<td>{esc(str(r['regions_with_worst_week']))}</td>"
+            f"<td>{_wy_fmt(r.get('event_coverage'), '.0%')}</td>"
+            + (f"<td>{_wy_fmt(r['vs_unconstrained'], '+.1%')}</td>" if has_cost else "")
+            + f"<td>{_wy_use_button(r['weather_years'])}</td></tr>"
+        )
+    parts.append(
+        '</tbody></table><p class="wy-notes">A set scores well when its years, pooled, '
+        "match both the mean and the spread of all 15 years. A single year's score is "
+        "its single-year ranking score. Event coverage is the share of each event "
+        "type's days that falls in the set's years, averaged over event types.</p>"
+        "</details>"
+    )
+
+    if not sel.robustness.empty:
+        parts.append(
+            '<details class="section"><summary><strong>Robustness across settings'
+            "</strong></summary>"
+            '<table class="wy-table"><thead><tr><th>Years</th><th>Robust rank</th>'
+            "<th>Worst-case regret</th><th>Mean regret</th><th>Settings won</th>"
+            "<th>Within 5%</th><th>Rank under your settings</th><th></th></tr></thead>"
+            "<tbody>"
+        )
+        for r in sel.robustness.to_dict("records"):
+            parts.append(
+                f"<tr><td>{_wy_years_text(r['weather_years'])}</td>"
+                f"<td>{int(r['robust_rank'])}</td>"
+                f"<td>{_wy_fmt(r['max_regret'], '.1%')}</td>"
+                f"<td>{_wy_fmt(r['mean_regret'], '.1%')}</td>"
+                f"<td>{int(r['settings_won'])}/{int(r['settings'])}</td>"
+                f"<td>{_wy_fmt(r['share_within_5pct'], '.0%')}</td>"
+                f"<td>{int(r['default_rank'])}</td>"
+                f"<td>{_wy_use_button(r['weather_years'])}</td></tr>"
+            )
+        parts.append(
+            f'</tbody></table><p class="wy-notes">{esc(wy.robustness_note())}</p>'
+            "</details>"
+        )
+
+    weeks = wy.suggested_weeks(sel)
+    if not weeks.empty:
+        parts.append(
+            '<details class="section" open><summary><strong>Extreme weeks to consider'
+            "</strong></summary>"
+            '<table class="wy-table"><thead><tr><th>Week</th><th class="left">Region</th>'
+            '<th class="left">Why</th><th>% of mean demand</th><th>Wind CF</th>'
+            "<th>Solar CF</th><th>Temp (&deg;C)</th></tr></thead><tbody>"
+        )
+        for r in weeks.to_dict("records"):
+            parts.append(
+                f"<tr><td>{r['start']} to {r['end']}</td>"
+                f'<td class="left">{esc(str(r["region"]))}</td>'
+                f'<td class="left">{esc(str(r["reason"]))}</td>'
+                f"<td>{_wy_fmt(r['value_pct_of_mean_demand'], '.0f')}%</td>"
+                f"<td>{_wy_fmt(r['wind_cf'], '.3f')}</td>"
+                f"<td>{_wy_fmt(r['solar_cf'], '.3f')}</td>"
+                f"<td>{_wy_fmt(r['temp_mean_c'], '.1f')}</td></tr>"
+            )
+        parts.append(
+            '</tbody></table><p class="wy-notes">If a stressful week falls outside the '
+            "years you choose, add its year, or treat the week as an extreme period in "
+            "time clustering.</p></details>"
+        )
+
+    notes = [n for n in wy.context_notes(sel) if n]
+    caveats = list(wy.CAVEATS) + list(sel.region_data.notes)
+    parts.append(
+        '<details class="section"><summary><strong>Context and caveats</strong></summary>'
+        + "".join(f"<p>{esc(n)}</p>" for n in notes)
+        + '<ul class="wy-notes">'
+        + "".join(f"<li>{esc(c)}</li>" for c in caveats)
+        + "</ul></details>"
+    )
+    parts.append(
+        '<div class="section"><button class="btn btn-secondary" type="button" '
+        'onclick="downloadWeatherYearReport()">Download report and CSVs (ZIP)</button></div>'
+    )
+    return "".join(parts)
+
+
+def weather_year_report_zip(sel):
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("summary.md", wy.summary_markdown(sel))
+        for name, text in wy.selection_csvs(sel).items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+def download_weather_year_report(*_args):
+    if state.weather_selection is None:
+        set_weather_year_status("Rank weather years first.", "error")
+        return
+    _download_binary_file(
+        "weather_year_selection.zip",
+        weather_year_report_zip(state.weather_selection),
+        "application/zip",
+    )
+
+
+async def _run_weather_years():
+    region_map = _weather_region_map()
+    if not region_map:
+        set_weather_year_status("Define model regions in Step 1 first.", "error")
+        return
+    button = document.getElementById("runWeatherYearsBtn")
+    if button is not None:
+        button.disabled = True
+    try:
+        set_weather_year_status("Loading weather-year data…", "info")
+        await asyncio.sleep(0.05)
+        data = await _load_weather_data(state.zone_set)
+        region_map = wy.region_zone_map(list(region_map), region_map, data.zones.index)
+        max_size = int(_weather_number("weatherYearMaxSize", 3, 1, 4))
+        candidates = candidate_weather_years()
+        required = required_weather_years()
+        set_weather_year_status(
+            f"Ranking weather years for {len(region_map)} model region(s)…", "info"
+        )
+        await asyncio.sleep(0.05)
+        started = time.time()
+        sel = wy.select_weather_years(
+            data,
+            region_map,
+            years=candidates,
+            sizes=tuple(range(1, max_size + 1)),
+            wind_share=_weather_number("weatherYearWindShare", 25, 0, 100) / 100,
+            solar_share=_weather_number("weatherYearSolarShare", 30, 0, 100) / 100,
+            recent_weight=_weather_number("weatherYearRecentWeight", 1, 1, 10),
+            spread_weight=_weather_number("weatherYearSpreadWeight", 0.5, 0, 1),
+            required=required,
+            check_robustness=_weather_checkbox("weatherYearRobustness"),
+        )
+        state.weather_selection = sel
+        state.weather_selection_key = _weather_region_key(region_map)
+        document.getElementById("weatherYearResults").innerHTML = (
+            weather_year_results_html(sel)
+        )
+        set_weather_year_status(
+            f"Ranked {len(sel.candidates)} of {len(sel.years)} weather years for "
+            f"{len(region_map)} model region(s) in {time.time() - started:.0f} s. Click Use on a year or set, "
+            "or type years below.",
+            "success",
+        )
+    except Exception as exc:
+        set_weather_year_status(f"Weather-year ranking failed: {exc}", "error")
+    finally:
+        if button is not None:
+            button.disabled = False
+
+
+def on_run_weather_years(event):
+    asyncio.create_task(_run_weather_years())
+
+
+window.useWeatherYears = create_proxy(use_weather_years)
+window.refreshWeatherYearStep = create_proxy(refresh_weather_year_step)
+window.downloadWeatherYearReport = create_proxy(download_weather_year_report)
+
+
 def generate_data_settings():
     """Generate the data file path and table-name template for PowerGenome."""
     z90 = state.zone_set == "z90"
@@ -9330,10 +9762,19 @@ def generate_data_settings():
         "distributed_capacity_table": zone_table("distributed_capacity.parquet"),
         "distributed_profile_table": zone_table("distributed_profiles.parquet"),
     }
+    try:
+        weather_years = selected_weather_years()
+    except ValueError as exc:
+        raise ValueError(f"Weather years (Step 9): {exc}") from exc
+    weather_line = (
+        f"{wy.weather_year_setting(weather_years)}\n"
+        if weather_years
+        else "# weather_year: 2012\n"
+    )
     return yaml.dump(out, default_flow_style=False, sort_keys=False) + (
         "\n"
-        "# weather_year: 2012\n"
-        "#   Weather year(s) used for renewable profiles and demand.\n"
+        + weather_line
+        + "#   Weather year(s) used for renewable profiles and demand.\n"
         "#   Single int or list of ints (e.g. [2012, 2013]). Available\n"
         "#   years are 2007-2013 and 2016-2023 (no 2014 or 2015). If unset,\n"
         "#   PowerGenome uses all 15 years. More years = more hourly rows,\n"
@@ -9610,14 +10051,14 @@ def update_resource_group_name_default():
     if current in ("", state.resource_group_name_default, "resource_groups"):
         el.value = new_default
     state.resource_group_name_default = new_default
-    # Keep the Step 9 example snippet in sync with the (possibly refreshed) name.
+    # Keep the Step 10 example snippet in sync with the (possibly refreshed) name.
     _populate = globals().get("populate_data_sources_section")
     if callable(_populate):
         _populate()
 
 
 def on_resource_group_name_change(event):
-    """Refresh the Step 9 example snippet when the Step 7 region name changes."""
+    """Refresh the Step 10 example snippet when the Step 7 region name changes."""
     _populate = globals().get("populate_data_sources_section")
     if callable(_populate):
         _populate()
@@ -11309,6 +11750,12 @@ async def main():
         )
 
         # Renewables clustering
+        document.getElementById("runWeatherYearsBtn").addEventListener(
+            "click", create_proxy(on_run_weather_years)
+        )
+        document.getElementById("weatherYearSelection").addEventListener(
+            "input", create_proxy(update_weather_year_preview)
+        )
         document.getElementById("computeRenewablesClustersBtn").addEventListener(
             "click", create_proxy(on_compute_renewables_clusters)
         )

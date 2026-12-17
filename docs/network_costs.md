@@ -4,7 +4,7 @@ This page explains, in plain language, how the web app estimates network costs b
 
 The calculation runs automatically after model regions are finalized in Step 1
 (automatic clustering or manual finalization). If successful, results are stored
-in app state and exported in Step 9 under `extra_inputs/` with a descriptive
+in app state and exported in Step 10 under `extra_inputs/` with a descriptive
 generated filename, such as
 `extra_inputs/network_costs_10r_eastern-western_nercr.csv`.
 
@@ -114,7 +114,7 @@ For each output row, totals are the interregional value plus start-region and de
 
 ## What Gets Exported
 
-When Step 9 Download All is used:
+When Step 10 Download All is used:
 
 * `settings/*.yml` are always included.
 * `extra_inputs/emission_policies.csv` is included only when ESR policies exist.
