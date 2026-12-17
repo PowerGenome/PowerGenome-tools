@@ -582,7 +582,7 @@ The New Resources step allows you to select new-build technologies from NREL's A
 
 ### Pre-Populated Default Resources
 
-When the app loads, Step 4 comes pre-populated with **6 ATB 2024 new-build resources** so you have a realistic starting point without needing to configure everything from scratch. All 6 defaults use the **"All (default)"** planning year, meaning they apply to every model year.
+When the app loads, Step 4 comes pre-populated with **6 new-build resources** from the newest ATB data year in the bundled index, so you have a realistic starting point without needing to configure everything from scratch. If a default technology is missing from that ATB year, it is left out. All 6 defaults use the **"All (default)"** planning year, meaning they apply to every model year.
 
 | Technology | Tech Detail | Cost Case |
 | --- | --- | --- |
@@ -595,7 +595,7 @@ When the app loads, Step 4 comes pre-populated with **6 ATB 2024 new-build resou
 
 You can work with the defaults in any combination:
 
-* **Keep them as-is** — accept the ATB 2024 Moderate cost assumptions with no changes.
+* **Keep them as-is** — accept the newest ATB year's Moderate cost assumptions with no changes.
 * **Delete any you don't need** — remove technologies not relevant to your model using the delete button on each resource card.
 * **Adjust a default's cost/performance** — select the same Technology / Tech Detail / Cost Case in the ATB picker above the list, use the **"Optional: Override cost/performance attributes"** panel there to tune CAPEX, O&M, heat rate, and more, then click **"Add New-build Resource"** to create a modified entry (you can delete the original default card if you no longer need it) (see [Standard ATB Resources](#standard-atb-resources)).
 * **Reload a resource into the ATB picker** — select its row in the New Resources list to load those values back into the picker. This works with both mouse and keyboard: tab to the row, then press Enter or Space.
