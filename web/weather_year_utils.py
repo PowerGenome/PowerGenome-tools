@@ -206,6 +206,7 @@ class RegionData:
     regions: list[str]
     exact_peaks: dict[str, str]
     notes: list[str] = field(default_factory=list)
+    no_existing: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def all_regions(self) -> list[str]:
@@ -383,14 +384,37 @@ def aggregate_regions(
             "Peak net load uses the default 25% wind / 30% solar mix; mean net load uses "
             f"the requested {wind_share:.0%} / {solar_share:.0%} mix."
         )
-    no_wind = [r for r in members if daily["wind_cf"][r].isna().all()]
-    if no_wind:
-        notes.append(
-            "No existing wind in " + ", ".join(no_wind) + "; wind CF is skipped there."
-        )
+    no_existing = {
+        tech: [r for r in regions if daily[f"{tech}_cf"][r].isna().all()]
+        for tech in ("wind", "solar")
+    }
     return RegionData(
-        daily=daily, weights=weights, regions=regions, exact_peaks=exact, notes=notes
+        daily=daily,
+        weights=weights,
+        regions=regions,
+        exact_peaks=exact,
+        notes=notes,
+        no_existing={k: v for k, v in no_existing.items() if v},
     )
+
+
+VRE_SOURCE_NOTE = (
+    "Wind and solar profiles come only from existing plants. A model region with no "
+    "existing wind or solar capacity has no profile for that technology."
+)
+
+
+def vre_coverage_note(rd: RegionData) -> str | None:
+    """Which model regions have no existing wind or solar, and what that changes."""
+    if not rd.no_existing:
+        return None
+    parts = [
+        f"No existing {tech} capacity in {', '.join(regions)}: {tech} is left out of "
+        f"{'its' if len(regions) == 1 else 'their'} scores and event counts, and "
+        f"{'its' if len(regions) == 1 else 'their'} net load has no {tech} output."
+        for tech, regions in rd.no_existing.items()
+    ]
+    return VRE_SOURCE_NOTE + " " + " ".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -1017,8 +1041,9 @@ def _fmt_years(ys):
 
 CAVEATS = [
     "Demand is one scenario: ReEDS EER2025 IRA-Low for 2050, on 2007–2013 and 2016–2023 weather.",
-    "Wind and solar are the existing fleet's capacity factors (PowerGenome-data existing "
-    "resource groups), weighted by existing capacity. New-build sites may behave differently.",
+    "Wind and solar profiles come only from existing plants (PowerGenome-data existing "
+    "resource groups), weighted by existing capacity. A region with no existing wind or "
+    "solar has no profile for it. New-build sites may behave differently.",
     "Net load uses a stylized mix sized per ReEDS transmission group; transmission and "
     "storage are not modeled.",
     "Temperature is state-level, so zones in the same state share one series; scores "
@@ -1079,9 +1104,11 @@ def summary_markdown(sel: Selection) -> str:
             else ""
         ),
         "",
-        "## Recommendation",
-        "",
     ]
+    vre_note = vre_coverage_note(rd)
+    if vre_note:
+        lines += [f"> **Note:** {vre_note}", ""]
+    lines += ["## Recommendation", ""]
     best = {}
     for n, g in sel.subsets.groupby("n_years"):
         best[n] = g.sort_values("rank").iloc[0]

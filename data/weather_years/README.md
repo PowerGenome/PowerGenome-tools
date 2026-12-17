@@ -1,6 +1,6 @@
 # Weather-year inputs
 
-Daily zone-level inputs for `scripts/select_weather_years.py`, built by
+Daily zone-level inputs for the web app's Weather Years step, built by
 `scripts/build_weather_year_inputs.py`. See `docs/weather_years.md` for the method and
 `manifest.json` for the pinned inputs, their MD5 checksums and the output checksums.
 

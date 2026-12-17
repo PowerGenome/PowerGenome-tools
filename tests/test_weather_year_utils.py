@@ -514,6 +514,35 @@ def test_matches_reference_analysis():
     ]
 
 
+def test_region_without_existing_wind_is_flagged():
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    zones = data.zones
+    assert zones.loc[["NY_NYC", "NY_LI"], "wind_existing_mw"].eq(0).all()
+    sel = wy.select_weather_years(
+        data, {"NYC": ["NY_NYC", "NY_LI"], "NY_up": ["NY_W", "NY_E"]}, sizes=(1,)
+    )
+    rd = sel.region_data
+    assert rd.no_existing == {"wind": ["NYC"]}
+    assert rd.daily["wind_gen_mw"]["NYC"].eq(0).all()
+    typ = sel.typicality.set_index("region")
+    assert typ.loc["NYC", "wind_cf"].isna().all()
+    assert typ.loc["NY_up", "wind_cf"].notna().all()
+    assert not sel.events.query("region == 'NYC'")["event"].str.startswith("Wind").any()
+    note = wy.vre_coverage_note(rd)
+    assert (
+        note.startswith(wy.VRE_SOURCE_NOTE)
+        and "No existing wind capacity in NYC" in note
+    )
+    summary = wy.summary_markdown(sel)
+    assert summary.index("> **Note:** " + note) < summary.index("## Recommendation")
+
+
+def test_no_note_when_every_region_has_wind_and_solar(wecc):
+    _, by_zone, by_group = wecc
+    assert wy.vre_coverage_note(by_group.region_data) is None
+    assert "> **Note:**" not in wy.summary_markdown(by_group)
+
+
 def test_parse_weather_years():
     years = [2007, 2011, 2018, 2021]
     assert wy.parse_weather_years("2021, 2011", years) == [2011, 2021]

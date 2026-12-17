@@ -9450,7 +9450,13 @@ def weather_year_results_html(sel):
     """HTML for the Step 9 results: best sets, rankings, extreme weeks, context."""
     esc = html.escape
     n_years = len(sel.years)
-    parts = ['<div class="section"><label>Recommended</label><div class="wy-cards">']
+    parts = []
+    vre_note = wy.vre_coverage_note(sel.region_data)
+    if vre_note:
+        parts.append(f'<div class="status warning wy-vre-note">{esc(vre_note)}</div>')
+    parts.append(
+        '<div class="section"><label>Recommended</label><div class="wy-cards">'
+    )
     flag_text = (
         ("has_worst_max_hourly_net_load", "worst peak week"),
         ("has_worst_mean_net_load", "worst energy week"),

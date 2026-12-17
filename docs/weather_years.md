@@ -3,58 +3,55 @@
 PowerGenome reads the weather years for hourly demand and wind, solar and hydro profiles
 from `weather_year` in `data.yml`. You can give one year or a list. Each added year adds
 8,760 rows to every profile, so memory use, file sizes and solve times grow with it.
-`scripts/select_weather_years.py` helps you
-choose which ones, for your own model regions.
+The web app's [Weather Years step](web_app.md#step-9-weather-years) (Step 9) helps you
+choose which ones, for the model regions you defined in Step 1.
 
-The script does four things:
+The step does four things:
 
 1. **Ranks every weather year by how typical it is** in each model region and in the whole
    system.
 2. **Finds the best sets of 2–4 years**, if you can afford more than one.
 3. **Counts extreme events by region and year**, and lists the worst weeks, which you can add
    later.
-4. **Prints a ready-to-paste `weather_year` setting** and writes a short report.
+4. **Writes the years you choose** into the exported `data.yml`.
 
-It runs in a few seconds from data committed to this repository. The same analysis runs in
-the web app's [Weather Years step](web_app.md#step-9-weather-years), which writes the chosen
-years into the exported `data.yml`.
+It runs in a few seconds, in the browser, from data that ships with the app.
 
-## Running it
+!!! warning "Wind and solar come only from existing plants"
+    Wind and solar profiles are the existing fleet's. A model region with no existing wind
+    capacity has no wind profile, and one with no existing solar capacity has no solar
+    profile. For that technology the region is left out of the scores and event counts,
+    and its net load has no output from it. The results name any such regions. In z90,
+    28 of 90 zones have no existing wind and 4 have no solar; in z134, 53 and 8 of 134.
 
-Point the script at a settings folder, or at a `model_definition.yml`, whose
-`model_regions` are ReEDS zones or aggregations of them:
-
-```bash
-uv run python scripts/select_weather_years.py settings_examples/wecc_z90_settings
-```
-
-```text
-Wrote weather_year_selection/ (summary.md and CSVs)
-# most typical year
-weather_year: 2018
-# best 2-year set
-weather_year: [2011, 2021]
-# best 3-year set
-weather_year: [2011, 2013, 2021]
-```
-
-The model-region-to-zone mapping comes from `model_regions` and `region_aggregations`, as
-PowerGenome reads it. The settings exported by the web app work as they are. The zone
-set, `z90` or `z134`, is detected from the zone names; pass `--zone-set` if it can't be.
-The script stops with an error if any region maps to an unknown zone, or if a zone is in
-two regions.
+## Options
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--zone-set` | detected | `z90` or `z134` |
-| `--years` | all 15 | Limit the candidate years; repeat it, e.g. `--years 2016 --years 2018` |
-| `--n-years` | 1, 2, 3 | Set sizes to test, up to 4; repeat it |
-| `--wind-share`, `--solar-share` | 0.25, 0.30 | Stylized wind and solar energy, as a share of demand, for net load |
-| `--recent-weight` | 1 (off) | How many times the latest year counts relative to the earliest |
-| `--spread-weight` | 0.5 | Weight on matching the spread across years when scoring sets |
-| `--output` | `weather_year_selection` | Output folder |
+| Largest set of years | 3 | The biggest set to search, from 1 to 4 years |
+| Wind share, solar share | 25%, 30% | Stylized wind and solar energy, as a share of demand, for net load |
+| Recent-year weight | 1 (off) | Weights rise steadily across all years, from 2007 to 2023; this sets how many times 2023 counts relative to 2007 |
 
-### Outputs
+The model-region-to-zone mapping comes from Step 1, and the zone set, `z90` or `z134`,
+from the zone set chosen there. Every analysis runs for each model region and for the
+whole system, labelled `System` when there is more than one region.
+
+## Results
+
+The step shows the recommended year and sets, the single-year ranking, the best sets of
+each size, the extreme weeks to consider, and notes on hydro, long-term temperature and
+the method's limits. Click **Use** on a year or set, or type years into **Weather years
+for `data.yml`**, to write them into the exported `data.yml`:
+
+```yaml
+weather_year: [2011, 2021]
+```
+
+Use the extreme-weeks table to decide whether a stressful week, for example a winter
+net-load peak, lies outside the chosen years. If it does, you can add that week's year,
+or treat the week as an extreme period in time clustering.
+
+**Download report and CSVs (ZIP)** saves these files:
 
 | File | Contents |
 |---|---|
@@ -67,22 +64,6 @@ two regions.
 | `hydro_years.csv` | Annual hydro energy as % of average, and the lowest 30-day hydro |
 | `temperature_context.csv` | Heat and cold days per year, 1998–2024 |
 
-Every analysis runs for each model region and for the whole system, labelled `System`
-when there is more than one region.
-
-### Putting the result in `data.yml`
-
-Copy the line for the set you choose into `data.yml`:
-
-```yaml
-weather_year: [2011, 2021]
-```
-
-Use `extreme_weeks.csv` and the "Extreme weeks to consider adding" table to decide
-whether a stressful week, for example a winter net-load peak, lies outside the chosen
-years. If it does, you can add that week's year, or treat the week as an extreme period
-in time clustering.
-
 ## Method
 
 ### Data
@@ -93,7 +74,7 @@ All inputs are daily values for each ReEDS zone, in the zone's local standard ti
 | Variable | Source |
 |---|---|
 | Demand (daily mean and peak) | ReEDS EER2025 IRA-Low, 2050 (Zenodo 18435264), allocated to zones with county population weights in the PowerGenome-data 2026.12.15.v1 `reeds_load_transformed.parquet` (Zenodo 25256662) |
-| Wind and solar capacity factor | Existing-fleet onshore wind and utility solar profiles from PowerGenome-data 2026.12.15.v1 existing resource groups (Zenodo 25256713): per-plant reV/SAM profiles calibrated to EIA-923 |
+| Wind and solar capacity factor | Existing-fleet onshore wind and utility solar profiles from PowerGenome-data 2026.12.15.v1 existing resource groups (Zenodo 25256713): per-plant reV/SAM profiles calibrated to EIA-923. Zones without existing capacity have none. |
 | Hydro | Conventional and run-of-river hydro from the same deposit: monthly EIA generation shaped to hourly |
 | Temperature | ReEDS `temperature_state.h5` (Zenodo 19390491), state mean, 1998–2024 |
 | Net load | Demand minus a stylized wind and solar fleet (below) |
@@ -105,27 +86,30 @@ pinned MD5, and it checks the temperature file against ReEDS `inputs/remote_file
 **Stylized net load.** In each ReEDS transmission group, wind and solar are sized to supply
 25% and 30% of the group's demand. The capacity is spread across the group's zones in
 proportion to existing wind and solar capacity. Net load is demand minus that output. The
-data store the daily mean output, so the script can rescale it exactly for any
-`--wind-share` and `--solar-share`. Daily peak net load needs hourly data, so it is
-precomputed for the default mix only.
+stylized fleet has no wind in zones without existing wind, and no solar in zones without
+existing solar. If no zone in a transmission group has existing wind or solar, the group
+gets none of it. The data store the daily mean output, so the step can rescale it exactly
+for any wind and solar share. Daily peak net load needs hourly data, so it is precomputed
+for the default mix only.
 
 **Aggregation to model regions.** Demand, hydro and net load are summed over a region's
 zones. Wind and solar capacity factors are weighted by existing capacity, so a zone with a
-few megawatts doesn't count as much as one with gigawatts. Temperature is weighted by mean
+few megawatts doesn't count as much as one with gigawatts. A region with no existing
+capacity for a technology has no capacity factor for it. Temperature is weighted by mean
 demand.
 
 A region's daily peak is usually lower than the sum of its zones' daily peaks, because
 zones peak at different hours. When a model region's zones match a hierarchy group
 exactly (a state, transmission group, NERC region, interconnect or the whole zone set),
-the script uses that group's coincident peaks, computed from hourly data. For any other
+the step uses that group's coincident peaks, computed from hourly data. For any other
 region:
 
 * **Demand peaks are exact.** Each zone's demand is a fixed share of its state's demand,
   because ReEDS splits state demand among counties with fixed load participation factors.
-  The data include hourly demand for every state, so the script rebuilds the region's
+  The data include hourly demand for every state, so the step rebuilds the region's
   hourly demand and takes the daily maximum.
 * **Net-load peaks are an upper bound.** Net load also depends on each zone's own hourly
-  wind and solar output, which isn't stored. The script adds up the zones' daily net-load
+  wind and solar output, which isn't stored. The step adds up the zones' daily net-load
   peaks, which overstates the coincident peak, and says so in the summary.
 
 ### Single-year typicality
@@ -134,7 +118,8 @@ For each region and variable (demand, wind CF, solar CF, hydro, net load and
 temperature), a year is described by its 12 monthly means and 10 deciles of daily values.
 Each feature is standardized against its mean and standard deviation across years. A
 variable's score is the RMS of those z-scores, and a region's score is the mean over
-variables. A year that matches the climatology scores 0. The ranking uses the
+variables, leaving out wind or solar where the region has no existing capacity. A year
+that matches the climatology scores 0. The ranking uses the
 demand-weighted mean over model regions. It also reports each year's worst region, and a
 score without temperature, since zones in one state share a temperature series.
 
@@ -146,10 +131,10 @@ climatology of the same standardized features:
 * **mean error:** the RMS difference between the set's mean features and the climatology.
 * **spread error:** the RMS difference between the set's spread across years and the full
   record's.
-* **score:** `sqrt((1 − w) · mean_error² + w · spread_error²)`, with `w` = `--spread-weight`.
+* **score:** `sqrt((1 − w) · mean_error² + w · spread_error²)`, with `w` = 0.5.
 
 Regions count in proportion to their mean demand, and each region's variables count
-equally. The script checks every combination of up to 4 years (1,365 sets of 4 from 15
+equally. The step checks every combination of up to 4 years (1,365 sets of 4 from 15
 years). For each set it also reports:
 
 * which of the system's worst weeks the set contains;
@@ -169,7 +154,7 @@ Each region's event days are found with thresholds pooled across all years:
 Event days separated by at most one day count as one independent event. Rolling windows
 bridge short gaps, such as a missing December 31, but never span the 2014–2015 gap.
 
-The script also finds each region's top non-overlapping 7-day windows on three measures:
+The step also finds each region's top non-overlapping 7-day windows on three measures:
 
 * mean net load (energy stress)
 * maximum hourly net load (capacity stress)
@@ -187,15 +172,16 @@ The summary suggests extreme weeks to add:
 Temperature goes back to 1998, so the summary compares heat days in the profile years with
 the full 1998–2024 record. In WECC, 2016–2024 has about 6 heat days a year against about 1
 in 2007–2015, so weighting all years equally under-represents recent heat.
-`--recent-weight` gives recent years more weight in the climatology that years are scored
-against.
+**Recent-year weight** gives recent years more weight in the climatology that years are
+scored against. The weights rise steadily across all years, by the same factor each year,
+so 2023 counts the chosen number of times as much as 2007.
 
 ## Limits
 
 * **Demand** is one scenario: ReEDS EER2025 IRA-Low for 2050.
-* **Wind and solar** are the existing fleet's profiles. New-build sites, which ReEDS
-  supply-curve profiles cover, can differ, and zones without existing wind or solar have
-  no capacity factor for that technology.
+* **Wind and solar** are the existing fleet's profiles only. Regions without existing wind
+  or solar have no profile for that technology, even if the model will build it there.
+  New-build sites, which ReEDS supply-curve profiles cover, can differ.
 * **Temperature** is state-level, so zones in one state share a series.
 * **Hydro** is monthly generation shaped to hourly. It is good for seasonal and drought
   analysis, not for weekly swings.

@@ -258,6 +258,14 @@
             border-color: #e0a800;
         }
 
+        .wy-vre-source {
+            margin: 10px 0 0;
+            padding: 8px 12px;
+            border-left: 3px solid #e0a800;
+            background: #fff8e1;
+            font-size: 13px;
+        }
+
         .wy-notes {
             font-size: 12px;
             color: #555;
@@ -3145,7 +3153,7 @@
                             <label for="weatherYearWindShare" style="display:flex; gap:6px; align-items:center;">
                                 Wind share (%)
                                 <span class="info-icon"
-                                    data-tooltip="Stylized wind energy, as a share of demand, used to compute net load.">?</span>
+                                    data-tooltip="Stylized wind and solar energy, as shares of demand, used to compute net load. Each is placed only in zones with existing capacity for it.">?</span>
                             </label>
                             <input type="number" id="weatherYearWindShare" min="0" max="100" step="5" value="25" />
                         </div>
@@ -3157,11 +3165,17 @@
                             <label for="weatherYearRecentWeight" style="display:flex; gap:6px; align-items:center;">
                                 Recent-year weight
                                 <span class="info-icon"
-                                    data-tooltip="How many times 2023 counts relative to 2007 in the climatology years are scored against. 1 weights all years equally; recent years have more heat days.">?</span>
+                                    data-tooltip="Weights rise steadily across all years, from 2007 to 2023, in the climatology years are scored against. This sets how many times 2023 counts relative to 2007; 1 weights all years equally. Recent years have more heat days.">?</span>
                             </label>
                             <input type="number" id="weatherYearRecentWeight" min="1" max="10" step="0.5" value="1" />
                         </div>
                     </div>
+                    <p class="wy-vre-source">
+                        <strong>Wind and solar profiles come only from existing plants.</strong>
+                        A model region with no existing wind or solar capacity has no profile for that
+                        technology: it is left out of the region's scores, and the region's net load has
+                        no output from it. The results list any such regions.
+                    </p>
                     <button class="btn btn-primary" id="runWeatherYearsBtn" type="button" style="margin-top: 10px;">
                         Rank weather years</button>
                 </div>

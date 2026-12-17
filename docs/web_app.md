@@ -1123,15 +1123,21 @@ When expanded, the app shows side-by-side wind and solar model-region maps. Regi
 PowerGenome reads hourly demand and wind, solar and hydro profiles for the years in
 `weather_year` (`data.yml`). Each added year adds 8,760 hourly rows.
 This optional step helps you pick them for the model regions defined in
-Step 1. It uses the same method and committed data as `scripts/select_weather_years.py`;
-see [Weather-Year Selection](weather_years.md) for the details.
+Step 1. See [Weather-Year Selection](weather_years.md) for the method.
+
+!!! warning "Wind and solar come only from existing plants"
+    A model region with no existing wind or solar capacity has no profile for that
+    technology. It is left out of that region's scores and event counts, and the region's
+    net load has no output from it. The results name any such regions.
 
 1. Set the options, or keep the defaults:
     * **Largest set of years**: the biggest set to search, from 1 to 4 years (default 3).
     * **Wind share** and **solar share**: the stylized wind and solar energy, as a percent of
-      demand, used for net load (defaults 25% and 30%).
-    * **Recent-year weight**: how many times 2023 counts relative to 2007 in the climatology
-      that years are scored against (default 1, equal weights).
+      demand, used for net load (defaults 25% and 30%). Each is placed only in zones with
+      existing capacity for it.
+    * **Recent-year weight**: weights in the climatology that years are scored against rise
+      steadily across all years, from 2007 to 2023; this sets how many times 2023 counts
+      relative to 2007 (default 1, equal weights).
 2. Click **Rank weather years**. The app loads the daily data for the current zone set and
    ranks the years in a few seconds.
 3. Review the results:

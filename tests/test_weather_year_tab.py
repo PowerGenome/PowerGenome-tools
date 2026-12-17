@@ -274,6 +274,22 @@ def test_results_html(app, selection):
 
 
 @needs_data
+def test_results_html_warns_about_regions_without_existing_capacity(app, selection):
+    wy = app.wy
+    assert 'class="status warning wy-vre-note"' not in app.weather_year_results_html(
+        selection
+    )
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    sel = wy.select_weather_years(
+        data, {"NYC": ["NY_NYC", "NY_LI"], "NY_up": ["NY_W", "NY_E"]}, sizes=(1,)
+    )
+    page = app.weather_year_results_html(sel)
+    warning = page.index('class="status warning wy-vre-note"')
+    assert warning < page.index("Recommended")
+    assert "No existing wind capacity in NYC" in page
+
+
+@needs_data
 def test_report_zip(app, selection):
     archive = zipfile.ZipFile(BytesIO(app.weather_year_report_zip(selection)))
     names = set(archive.namelist())
@@ -305,6 +321,11 @@ def test_index_has_weather_year_step_before_export():
     assert step9 < page.index('id="runWeatherYearsBtn"') < step10
     assert 'id="generateSettingsBtn"' in page[step10:]
     assert "window.refreshWeatherYearStep" in page
+    pane = page[step9:step10]
+    assert pane.index("Wind and solar profiles come only from existing plants.") < (
+        pane.index('id="runWeatherYearsBtn"')
+    )
+    assert "Weights rise steadily across all years" in pane
 
 
 def test_workflow_saves_weather_year_controls(app):
