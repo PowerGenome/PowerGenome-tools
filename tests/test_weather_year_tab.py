@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pandas as pd
 import pytest
 import yaml
 
@@ -328,10 +329,69 @@ def test_index_has_weather_year_step_before_export():
     assert "Weights rise steadily across all years" in pane
 
 
+def test_advanced_section_holds_tuning_inputs():
+    page = (WEB / "index.html").read_text()
+    start = page.index('<details id="weatherYearAdvanced"')
+    advanced = page[start : page.index("</details>", start)]
+    for element_id in (
+        "weatherYearWindShare",
+        "weatherYearSolarShare",
+        "weatherYearRecentWeight",
+        "weatherYearSpreadWeight",
+        "weatherYearCandidates",
+    ):
+        assert f'id="{element_id}"' in advanced
+    assert 'id="weatherYearMaxSize"' not in advanced
+    assert 'id="weatherYearSpreadWeight" min="0" max="1"' in advanced
+
+
+@needs_data
+def test_summary_reports_non_default_spread_weight(app):
+    wy = app.wy
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    region_map = {"NW": ["WA_W", "OR_W", "OR_E"]}
+    default = wy.select_weather_years(data, region_map, sizes=(1, 2))
+    tuned = wy.select_weather_years(data, region_map, sizes=(1, 2), spread_weight=0.9)
+    assert "spread weight" not in wy.summary_markdown(default)
+    assert "spread weight 0.9" in wy.summary_markdown(tuned)
+
+
+def test_candidate_weather_years(app, dom):
+    dom(weatherYearCandidates="")
+    assert app.candidate_weather_years() is None
+    dom(weatherYearCandidates="2023, 2016 2018")
+    assert app.candidate_weather_years() == [2016, 2018, 2023]
+    dom(weatherYearCandidates="2015")
+    with pytest.raises(ValueError, match="Candidate years: 2015 not available"):
+        app.candidate_weather_years()
+
+
+@needs_data
+def test_candidate_years_limit_ranking_and_sets(app):
+    wy = app.wy
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    region_map = {"NW": ["WA_W", "OR_W", "OR_E"]}
+    full = wy.select_weather_years(data, region_map, sizes=(1, 2))
+    recent = [2019, 2020, 2021, 2022, 2023]
+    sel = wy.select_weather_years(data, region_map, years=recent, sizes=(1, 2))
+    assert sorted(sel.ranking["year"]) == recent
+    assert list(sel.ranking["rank"]) == [1, 2, 3, 4, 5]
+    assert all(set(y) <= set(recent) for y in sel.subsets["weather_years"])
+    # Scores are against the full climatology, so they match the unrestricted run.
+    pd.testing.assert_frame_equal(
+        sel.ranking.drop(columns="rank").reset_index(drop=True),
+        full.ranking[full.ranking["year"].isin(recent)]
+        .drop(columns="rank")
+        .reset_index(drop=True),
+    )
+    assert "Only 2019, 2020, 2021, 2022, 2023 were ranked" in wy.summary_markdown(sel)
+    assert "were ranked" not in wy.summary_markdown(full)
+
+
 def test_workflow_saves_weather_year_controls(app):
     page = (WEB / "index.html").read_text()
     ids = [i for i in app._WORKFLOW_FORM_IDS if i.startswith("weatherYear")]
-    assert "weatherYearSelection" in ids and len(ids) == 5
+    assert "weatherYearSelection" in ids and len(ids) == 7
     for element_id in ids:
         assert f'id="{element_id}"' in page
 

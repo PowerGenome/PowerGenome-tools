@@ -799,6 +799,8 @@ _WORKFLOW_FORM_IDS = (
     "weatherYearWindShare",
     "weatherYearSolarShare",
     "weatherYearRecentWeight",
+    "weatherYearSpreadWeight",
+    "weatherYearCandidates",
     "weatherYearSelection",
 )
 
@@ -9353,6 +9355,18 @@ def selected_weather_years():
     return wy.parse_weather_years(text, WEATHER_YEARS) or None
 
 
+def candidate_weather_years():
+    """Candidate years from Step 9's Advanced section, or None when blank."""
+    el = document.getElementById("weatherYearCandidates")
+    text = getattr(el, "value", "") if el is not None else ""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        return wy.parse_weather_years(text, WEATHER_YEARS) or None
+    except ValueError as exc:
+        raise ValueError(f"Candidate years: {exc}") from None
+
+
 def update_weather_year_preview(event=None):
     preview = document.getElementById("weatherYearPreview")
     if preview is None:
@@ -9595,6 +9609,7 @@ async def _run_weather_years():
         data = await _load_weather_data(state.zone_set)
         region_map = wy.region_zone_map(list(region_map), region_map, data.zones.index)
         max_size = int(_weather_number("weatherYearMaxSize", 3, 1, 4))
+        candidates = candidate_weather_years()
         set_weather_year_status(
             f"Ranking weather years for {len(region_map)} model region(s)…", "info"
         )
@@ -9603,10 +9618,12 @@ async def _run_weather_years():
         sel = wy.select_weather_years(
             data,
             region_map,
+            years=candidates,
             sizes=tuple(range(1, max_size + 1)),
             wind_share=_weather_number("weatherYearWindShare", 25, 0, 100) / 100,
             solar_share=_weather_number("weatherYearSolarShare", 30, 0, 100) / 100,
             recent_weight=_weather_number("weatherYearRecentWeight", 1, 1, 10),
+            spread_weight=_weather_number("weatherYearSpreadWeight", 0.5, 0, 1),
         )
         state.weather_selection = sel
         state.weather_selection_key = _weather_region_key(region_map)
@@ -9614,8 +9631,8 @@ async def _run_weather_years():
             weather_year_results_html(sel)
         )
         set_weather_year_status(
-            f"Ranked {len(sel.years)} weather years for {len(region_map)} model "
-            f"region(s) in {time.time() - started:.0f} s. Click Use on a year or set, "
+            f"Ranked {len(sel.candidates)} of {len(sel.years)} weather years for "
+            f"{len(region_map)} model region(s) in {time.time() - started:.0f} s. Click Use on a year or set, "
             "or type years below.",
             "success",
         )

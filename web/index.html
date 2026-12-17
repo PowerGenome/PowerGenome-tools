@@ -179,6 +179,10 @@
             gap: 6px;
         }
 
+        .wy-advanced { margin-top: 10px; }
+        .wy-advanced > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+        .wy-advanced > .wy-options { margin-top: 8px; }
+        .wy-candidates { grid-column: 1 / -1; }
         .wy-options {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -3149,27 +3153,48 @@
                                 <option value="4">4 years</option>
                             </select>
                         </div>
-                        <div>
-                            <label for="weatherYearWindShare" style="display:flex; gap:6px; align-items:center;">
-                                Wind share (%)
-                                <span class="info-icon"
-                                    data-tooltip="Stylized wind and solar energy, as shares of demand, used to compute net load. Each is placed only in zones with existing capacity for it.">?</span>
-                            </label>
-                            <input type="number" id="weatherYearWindShare" min="0" max="100" step="5" value="25" />
-                        </div>
-                        <div>
-                            <label for="weatherYearSolarShare">Solar share (%)</label>
-                            <input type="number" id="weatherYearSolarShare" min="0" max="100" step="5" value="30" />
-                        </div>
-                        <div>
-                            <label for="weatherYearRecentWeight" style="display:flex; gap:6px; align-items:center;">
-                                Recent-year weight
-                                <span class="info-icon"
-                                    data-tooltip="Weights rise steadily across all years, from 2007 to 2023, in the climatology years are scored against. This sets how many times 2023 counts relative to 2007; 1 weights all years equally. Recent years have more heat days.">?</span>
-                            </label>
-                            <input type="number" id="weatherYearRecentWeight" min="1" max="10" step="0.5" value="1" />
-                        </div>
                     </div>
+                    <details id="weatherYearAdvanced" class="wy-advanced">
+                        <summary>Advanced</summary>
+                        <div class="wy-options">
+                            <div>
+                                <label for="weatherYearWindShare" style="display:flex; gap:6px; align-items:center;">
+                                    Wind share (%)
+                                    <span class="info-icon"
+                                        data-tooltip="Stylized wind and solar energy, as shares of demand, used to compute net load. Each is placed only in zones with existing capacity for it.">?</span>
+                                </label>
+                                <input type="number" id="weatherYearWindShare" min="0" max="100" step="5" value="25" />
+                            </div>
+                            <div>
+                                <label for="weatherYearSolarShare">Solar share (%)</label>
+                                <input type="number" id="weatherYearSolarShare" min="0" max="100" step="5" value="30" />
+                            </div>
+                            <div>
+                                <label for="weatherYearRecentWeight" style="display:flex; gap:6px; align-items:center;">
+                                    Recent-year weight
+                                    <span class="info-icon"
+                                        data-tooltip="Weights rise steadily across all years, from 2007 to 2023, in the climatology years are scored against. This sets how many times 2023 counts relative to 2007; 1 weights all years equally. Recent years have more heat days.">?</span>
+                                </label>
+                                <input type="number" id="weatherYearRecentWeight" min="1" max="10" step="0.5" value="1" />
+                            </div>
+                            <div>
+                                <label for="weatherYearSpreadWeight" style="display:flex; gap:6px; align-items:center;">
+                                    Spread weight
+                                    <span class="info-icon"
+                                        data-tooltip="Scoring sets of two or more years: 0 counts only how close the set's average is to the all-year average; 1 counts only how well the set's year-to-year variation matches the full record's. 0.5 counts both equally. Single-year rankings don't use it.">?</span>
+                                </label>
+                                <input type="number" id="weatherYearSpreadWeight" min="0" max="1" step="0.1" value="0.5" />
+                            </div>
+                            <div class="wy-candidates">
+                                <label for="weatherYearCandidates" style="display:flex; gap:6px; align-items:center;">
+                                    Candidate years
+                                    <span class="info-icon"
+                                        data-tooltip="Only these years are ranked and combined into sets, for example to leave out early years. Every year still counts in the all-year average they are scored against, and in event counts and extreme weeks. Leave blank for all 15 years.">?</span>
+                                </label>
+                                <input type="text" id="weatherYearCandidates" placeholder="All 15 years, or e.g. 2016 2017 2018 2019 2020 2021 2022 2023" />
+                            </div>
+                        </div>
+                    </details>
                     <p class="wy-vre-source">
                         <strong>Wind and solar profiles come only from existing plants.</strong>
                         A model region with no existing wind or solar capacity has no profile for that

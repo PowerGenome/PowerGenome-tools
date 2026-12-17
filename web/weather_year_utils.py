@@ -1102,6 +1102,17 @@ def summary_markdown(sel: Selection) -> str:
             f" Recent years weighted up to {s['recent_weight']}x."
             if s["recent_weight"] != 1
             else ""
+        )
+        + (
+            f" Only {_fmt_years(sel.candidates)} were ranked and combined into sets;"
+            " every year counts in the climatology, event counts and extreme weeks."
+            if list(sel.candidates) != list(sel.years)
+            else ""
+        )
+        + (
+            f" Sets of years scored with spread weight {s['spread_weight']:g}."
+            if s.get("spread_weight", 0.5) != 0.5
+            else ""
         ),
         "",
     ]

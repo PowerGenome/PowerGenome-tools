@@ -1132,12 +1132,19 @@ Step 1. See [Weather-Year Selection](weather_years.md) for the method.
 
 1. Set the options, or keep the defaults:
     * **Largest set of years**: the biggest set to search, from 1 to 4 years (default 3).
-    * **Wind share** and **solar share**: the stylized wind and solar energy, as a percent of
-      demand, used for net load (defaults 25% and 30%). Each is placed only in zones with
-      existing capacity for it.
-    * **Recent-year weight**: weights in the climatology that years are scored against rise
-      steadily across all years, from 2007 to 2023; this sets how many times 2023 counts
-      relative to 2007 (default 1, equal weights).
+    * Under **Advanced** (collapsed by default):
+        * **Wind share** and **solar share**: the stylized wind and solar energy, as a
+          percent of demand, used for net load (defaults 25% and 30%). Each is placed only
+          in zones with existing capacity for it.
+        * **Recent-year weight**: weights in the climatology that years are scored against
+          rise steadily across all years, from 2007 to 2023; this sets how many times 2023
+          counts relative to 2007 (default 1, equal weights).
+        * **Spread weight**: how sets of two or more years are scored, from 0 to 1 (default
+          0.5). At 0 only the set's average counts; at 1 only how well its year-to-year
+          variation matches the full record's. Single-year rankings don't use it.
+        * **Candidate years**: rank and combine only these years, for example to leave
+          out early years (default all 15). Every year still counts in the all-year
+          average they are scored against, and in event counts and extreme weeks.
 2. Click **Rank weather years**. The app loads the daily data for the current zone set and
    ranks the years in a few seconds.
 3. Review the results:

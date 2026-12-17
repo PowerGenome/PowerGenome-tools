@@ -29,8 +29,10 @@ It runs in a few seconds, in the browser, from data that ships with the app.
 | Option | Default | Meaning |
 |---|---|---|
 | Largest set of years | 3 | The biggest set to search, from 1 to 4 years |
-| Wind share, solar share | 25%, 30% | Stylized wind and solar energy, as a share of demand, for net load |
-| Recent-year weight | 1 (off) | Weights rise steadily across all years, from 2007 to 2023; this sets how many times 2023 counts relative to 2007 |
+| Wind share, solar share (Advanced) | 25%, 30% | Stylized wind and solar energy, as a share of demand, for net load |
+| Recent-year weight (Advanced) | 1 (off) | Weights rise steadily across all years, from 2007 to 2023; this sets how many times 2023 counts relative to 2007 |
+| Spread weight (Advanced) | 0.5 | Weight on matching the year-to-year spread when scoring sets of years (see [Sets of years](#sets-of-years)) |
+| Candidate years (Advanced) | All 15 | Only these years are ranked and combined into sets. Every year still counts in the climatology they are scored against, and in event counts and extreme weeks |
 
 The model-region-to-zone mapping comes from Step 1, and the zone set, `z90` or `z134`,
 from the zone set chosen there. Every analysis runs for each model region and for the
@@ -131,7 +133,10 @@ climatology of the same standardized features:
 * **mean error:** the RMS difference between the set's mean features and the climatology.
 * **spread error:** the RMS difference between the set's spread across years and the full
   record's.
-* **score:** `sqrt((1 − w) · mean_error² + w · spread_error²)`, with `w` = 0.5.
+* **score:** `sqrt((1 − w) · mean_error² + w · spread_error²)`, where `w` is the spread
+  weight (default 0.5). At 0 only the mean error counts: the best set can be near-identical
+  typical years, or a hot year and a cold one that cancel out. At 1 only the spread counts,
+  and the set's average can drift.
 
 Regions count in proportion to their mean demand, and each region's variables count
 equally. The step checks every combination of up to 4 years (1,365 sets of 4 from 15
