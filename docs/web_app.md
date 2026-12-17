@@ -49,7 +49,7 @@ The guided workflow ensures you configure all necessary settings in the correct 
 6. **ESR Policies** - Configure Energy Share Requirements for state-level policies (optional)
 7. **Interconnection** - Configure default interconnection costs, generate resource group files for wind and solar, and review how region-level network costs are produced for export
 8. **Renewables Clustering** - Build renewables_clusters settings using demand shares and resource group LCOE tables
-9. **Weather Years** - Rank the weather years for your regions and choose `weather_year` (optional)
+9. **Weather Years** - Rank the weather years for your regions and choose `weather_year` (under development)
 10. **Export** - Generate and download complete settings YAML files
 
 Each step builds on the previous ones, with the Regions step being the foundation that determines how plants are aggregated and how model boundaries are defined.
