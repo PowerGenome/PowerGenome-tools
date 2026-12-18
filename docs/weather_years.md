@@ -24,6 +24,18 @@ It runs in a few seconds, in the browser, from data that ships with the app.
     and its net load has no output from it. The results name any such regions. In z90,
     28 of 90 zones have no existing wind and 4 have no solar; in z134, 53 and 8 of 134.
 
+!!! warning "Demand is undercounted where load was shed or lost"
+    The demand profiles follow metered load, so they undercount demand where load was
+    shed or lost to outages. Two events cut peak demand itself:
+
+    * Winter Storm Uri (February 2021) in TX, OK, KS and NE
+    * Winter Storm Elliott (December 2022) in TN, KY, NC and SC
+
+    Using 2021 or 2022 in those states can understate peak demand and the capacity needed
+    for resource adequacy. Hurricanes, storms and the 2020 COVID-19 lockdowns mostly lower
+    energy instead. The step warns whenever one of these events touches your model
+    regions; see [Known demand undercounts](#known-demand-undercounts).
+
 ## Options
 
 | Option | Default | Meaning |
@@ -66,6 +78,18 @@ for `data.yml`**, to write them into the exported `data.yml`:
 weather_year: [2011, 2021]
 ```
 
+If the candidate years include a [known demand undercount](#known-demand-undercounts) in
+your model regions, the results warn about it:
+
+* a warning above the cards for each event that cut peak demand;
+* a line on each card whose years include an event;
+* a column in the single-year ranking;
+* a **Known demand undercounts** table.
+
+The field below the results warns about the events in the years you type. With the field
+blank, it lists the events in all 15 years, since PowerGenome then uses every year. The
+exported `data.yml` names the events in your years in a comment under `weather_year`.
+
 Use the extreme-weeks table to decide whether a stressful week, for example a winter
 net-load peak, lies outside the chosen years. If it does, you can add that week's year,
 or treat the week as an extreme period in time clustering.
@@ -84,6 +108,7 @@ or treat the week as an extreme period in time clustering.
 | `temperature_context.csv` | Heat and cold days per year, 1998–2024 |
 | `robustness.csv` | With the robustness check: the 5 most robust sets of each size, and the default best set, with their regret, settings won and rank under your settings |
 | `robustness_scores.csv` | With the robustness check: every eligible set's score under each of the 9 settings |
+| `demand_undercounts.csv` | Known demand undercounts in the candidate years that touch your model regions, with the states and regions affected |
 
 ## Method
 
@@ -225,6 +250,56 @@ The summary suggests extreme weeks to add:
 * its worst week after hydro;
 * each region's worst week, where it doesn't overlap one already listed.
 
+### Known demand undercounts
+
+The ReEDS EER2025 demand profiles (Zenodo 18435264) are benchmarked to metered load for
+each weather year. Metered load falls when load is shed or lost to outages, so the profiles
+undercount the demand that weather and the modeled equipment would produce. ReEDS's 2024
+calibration (`calibrate_hourly_state_load_to_historical_annuals` in `hourly_load.py`) adds
+one offset per state and weather year, spread evenly over every hour. It doesn't fill in
+the dip, so the low hours stay low. The weather-year data here come from the same
+profiles. In the bundled data, February 16, 2021 was as cold in Texas as February 14,
+but its peak demand is 12% lower. Florida's daily mean demand falls from about 48 GW to
+31 GW during Irma.
+
+The table below lists the windows found so far. They come from the residuals of a weather
+regression on EER2025 (2025 planning year), checked against EIA-930 hourly load. Dates are
+in UTC−6. Severity is the daily shortfall against weather-expected load. **Peak** marks
+events at record cold, when load shedding cut the peak itself.
+
+| Year | Event | States | Dates | Severity | Peak |
+|---:|---|---|---|---|---|
+| 2016 | Hurricane Matthew | SC | Oct 7–12 | 21% on the worst day | No |
+| 2017 | Hurricane Irma | FL | Sep 9–18 | 44% on the worst day | No |
+| 2017 | October windstorm | ME | Oct 30 – Nov 4 | 21% | No |
+| 2018 | Hurricane Florence | NC, SC | Sep 13–18 | 15% | No |
+| 2020 | COVID-19 lockdowns | All, largest in MI, WY, MN, ND, WI, IN, OH | Mar 15 – about Jun 30 | 1–10 percentage points, April–June | No |
+| 2020 | Tropical Storm Isaias | NJ, CT | Aug 4–10 | 13% | No |
+| 2020 | Hurricane Laura | LA | Aug 26 – Sep 14 | 14% | No |
+| 2020 | Hurricane Delta | LA, AR, MS | Oct 8–13 | 19% | No |
+| 2021 | Winter Storm Uri load shedding | TX (ERCOT); smaller SPP load shedding in OK, KS, NE | Feb 15–19 | About 20%; ERCOT fell from about 66 to 44 GW in the coldest hours | **Yes** |
+| 2021 | Hurricane Ida | LA, MS, AR | Aug 29 – Sep 12 | 20% | No |
+| 2022 | Hurricane Ian | FL | Sep 29 – Oct 3 | 12% | No |
+| 2022 | Winter Storm Elliott rolling blackouts | TN, KY (TVA), NC, SC (Duke) | Dec 23–24 | A few hours; not measured, likely a few percent at the peak | **Yes** |
+| 2023 | December storm | ME | Dec 18–21 | 28% | No |
+
+An event touches a model region when any of the region's zones is in one of its states,
+using the zone-to-state mapping from Step 1. Every zone's demand is a fixed share of its
+state's demand, so every zone in an affected state carries the dip. For example, `TX_EP`
+(El Paso, in WECC) shows the Uri dip, though load was shed in ERCOT.
+
+The step only warns. It doesn't change the demand data, the scores or the extreme weeks.
+Because the profiles undercount these events, the ranking and the extreme-weeks table
+also see the affected stretches as milder than they were. If peak demand matters for your
+study, for example resource adequacy or reserve margins, consider these options:
+
+* choose years without a peak event;
+* add the event's week back as an extreme period with demand raised;
+* check peak demand against another source.
+
+The table is `DEMAND_UNDERCOUNTS` in `web/weather_year_utils.py`. It is not exhaustive:
+smaller or shorter outages may not show up in daily residuals.
+
 ### Long-term context
 
 Temperature goes back to 1998, so the summary compares heat days in the profile years with
@@ -236,7 +311,9 @@ so 2023 counts the chosen number of times as much as 2007.
 
 ## Limits
 
-* **Demand** is one scenario: ReEDS EER2025 IRA-Low for 2050.
+* **Demand** is one scenario: ReEDS EER2025 IRA-Low for 2050. It follows metered load,
+  so it undercounts demand during load shedding, storm outages and COVID-19 lockdowns
+  (see [Known demand undercounts](#known-demand-undercounts)).
 * **Wind and solar** are the existing fleet's profiles only. Regions without existing wind
   or solar have no profile for that technology, even if the model will build it there.
   New-build sites, which ReEDS supply-curve profiles cover, can differ.
