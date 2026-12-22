@@ -9427,10 +9427,46 @@ def _weather_checkbox(element_id, default=True):
     return value if isinstance(value, bool) else default
 
 
+def _weather_region_states():
+    """Model region -> states of its zones, from the Step 1 hierarchy, or None."""
+    region_map = _weather_region_map()
+    hierarchy = state.hierarchy_df
+    if not region_map or hierarchy is None or "st" not in hierarchy:
+        return None
+    zone_state = hierarchy.drop_duplicates("ba").set_index("ba")["st"]
+    return wy.region_states(region_map, zone_state)
+
+
+def weather_year_undercounts(years):
+    """Known demand undercounts in ``years`` (all 15 if None) for the regions."""
+    states = _weather_region_states()
+    if not states:
+        return None
+    return wy.demand_undercounts(states, years or WEATHER_YEARS)
+
+
+def weather_undercount_html(found, n_regions=None):
+    """Warning boxes for known demand undercounts; peak ones say so first."""
+    if found is None or found.empty:
+        return ""
+    parts = []
+    for row in found.to_dict("records"):
+        lead = "Peak demand may be understated. " if row["affects_peak"] else ""
+        parts.append(
+            '<div class="status warning wy-undercount-warning">'
+            f"<strong>{html.escape(lead)}</strong>"
+            f"{html.escape(wy.undercount_message(row, n_regions))}</div>"
+        )
+    return "".join(parts)
+
+
 def update_weather_year_preview(event=None):
     preview = document.getElementById("weatherYearPreview")
     if preview is None:
         return
+    warnings = document.getElementById("weatherYearUndercounts")
+    if warnings is not None:
+        warnings.innerHTML = ""
     try:
         years = selected_weather_years()
     except ValueError as exc:
@@ -9443,6 +9479,18 @@ def update_weather_year_preview(event=None):
         if years
         else "Not set: PowerGenome will use all 15 years."
     )
+    if warnings is not None:
+        found = weather_year_undercounts(years)
+        if years:
+            region_map = _weather_region_map() or {}
+            warnings.innerHTML = weather_undercount_html(found, len(region_map))
+        elif found is not None and not found.empty:
+            warnings.innerHTML = (
+                '<div class="status warning wy-undercount-warning">All 15 years will '
+                "be used, including known demand undercounts in your model regions: "
+                + html.escape("; ".join(wy.undercount_notes(found, WEATHER_YEARS)))
+                + ".</div>"
+            )
 
 
 def use_weather_years(text):
@@ -9528,6 +9576,22 @@ def weather_year_results_html(sel):
     vre_note = wy.vre_coverage_note(sel.region_data)
     if vre_note:
         parts.append(f'<div class="status warning wy-vre-note">{esc(vre_note)}</div>')
+    undercounts = sel.undercounts
+    n_regions = len(sel.region_map)
+    parts.append(
+        weather_undercount_html(undercounts[undercounts["affects_peak"]], n_regions)
+    )
+
+    def undercount_line(years):
+        notes = wy.undercount_notes(undercounts, years)
+        if not notes:
+            return ""
+        return (
+            '<div class="wy-meta wy-undercount">Known demand undercount: '
+            + esc("; ".join(notes))
+            + "</div>"
+        )
+
     parts.append(
         '<div class="section"><label>Recommended</label><div class="wy-cards">'
     )
@@ -9550,7 +9614,9 @@ def weather_year_results_html(sel):
             f'<div class="wy-years">{_wy_years_text(row["weather_years"])}</div>'
             f'<div class="wy-meta">{esc("; ".join(details))}'
             + (f"<br>Includes the system's {', '.join(has)}" if has else "")
-            + f"</div>{_wy_use_button(row['weather_years'])}</div>"
+            + "</div>"
+            + undercount_line(row["weather_years"])
+            + f"{_wy_use_button(row['weather_years'])}</div>"
         )
         if n in robust.index:
             r = robust.loc[n]
@@ -9561,24 +9627,73 @@ def weather_year_results_html(sel):
                 f'<div class="wy-meta">At most {r["max_regret"]:.1%} worse than the best '
                 f'across {int(r["settings"])} settings ({r["mean_regret"]:.1%} on average); '
                 f'rank {int(r["default_rank"])} under your settings</div>'
-                f"{_wy_use_button(r['weather_years'])}</div>"
+                + undercount_line(r["weather_years"])
+                + f"{_wy_use_button(r['weather_years'])}</div>"
             )
     parts.append("</div></div>")
 
+    if not undercounts.empty:
+        parts.append(
+            '<details class="section"><summary><strong>Known demand undercounts '
+            f"({len(undercounts)} in your regions)</strong></summary>"
+            '<table class="wy-table"><thead><tr><th>Year</th><th class="left">Event</th>'
+            '<th class="left">Dates</th><th class="left">States</th>'
+            '<th class="left">Model regions</th><th class="left">Severity</th>'
+            "<th>Peak</th></tr></thead><tbody>"
+        )
+        for r in undercounts.sort_values(["weather_year", "start"]).to_dict("records"):
+            states = "all" if wy.ALL_STATES in r["states"] else ", ".join(r["states"])
+            regions = (
+                f"all {n_regions}"
+                if len(r["regions"]) == n_regions and n_regions > 3
+                else ", ".join(r["regions"])
+            )
+            parts.append(
+                f"<tr><td>{int(r['weather_year'])}</td>"
+                f'<td class="left">{esc(r["event"])}</td>'
+                f'<td class="left">{esc(wy.undercount_dates(r["start"], r["end"]))}</td>'
+                f'<td class="left">{esc(states)}</td>'
+                f'<td class="left">{esc(regions)}</td>'
+                f'<td class="left">{esc(r["severity"])}</td>'
+                f"<td>{'Yes' if r['affects_peak'] else 'No'}</td></tr>"
+            )
+        parts.append(
+            f'</tbody></table><p class="wy-notes">{esc(wy.UNDERCOUNT_CAUSE)} Peak events '
+            "can understate peak demand and resource adequacy needs; the others mostly "
+            "lower energy. The demand data are not changed.</p></details>"
+        )
+
+    has_undercount = not undercounts.empty
     parts.append(
         '<details class="section" open><summary><strong>Single-year ranking</strong>'
         "</summary>"
         '<table class="wy-table"><thead><tr><th>Rank</th><th>Year</th><th>Score</th>'
-        '<th>Without temperature</th><th class="left">Worst region (score)</th><th></th>'
-        "</tr></thead><tbody>"
+        '<th>Without temperature</th><th class="left">Worst region (score)</th>'
+        + ('<th class="left">Known demand undercounts</th>' if has_undercount else "")
+        + "<th></th></tr></thead><tbody>"
     )
     for r in sel.ranking.to_dict("records"):
+        notes = (
+            [
+                f"{row['event']}" + (" (peak)" if row["affects_peak"] else "")
+                for row in undercounts[
+                    undercounts["weather_year"] == int(r["year"])
+                ].to_dict("records")
+            ]
+            if has_undercount
+            else []
+        )
         parts.append(
             f"<tr><td>{int(r['rank'])}</td><td>{int(r['year'])}</td>"
             f"<td>{_wy_fmt(r['score'], '.2f')}</td><td>{_wy_fmt(r['score_no_temp'], '.2f')}</td>"
             f'<td class="left">{esc(str(r["worst_region"]))} '
             f"({_wy_fmt(r['worst_region_score'], '.2f')})</td>"
-            f"<td>{_wy_use_button([r['year']])}</td></tr>"
+            + (
+                f'<td class="left">{esc("; ".join(notes))}</td>'
+                if has_undercount
+                else ""
+            )
+            + f"<td>{_wy_use_button([r['year']])}</td></tr>"
         )
     parts.append(
         '</tbody></table><p class="wy-notes">Lower is more typical: the demand-weighted '
@@ -9811,6 +9926,13 @@ def generate_data_settings():
         if weather_years
         else "# weather_year: 2012\n"
     )
+    if weather_years:
+        try:
+            weather_line += wy.undercount_yaml_comment(
+                weather_year_undercounts(weather_years)
+            )
+        except Exception:
+            pass
     return yaml.dump(out, default_flow_style=False, sort_keys=False) + (
         "\n"
         + weather_line

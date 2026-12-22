@@ -22,6 +22,10 @@ Method, ported from the WECC z90 reference analysis:
   days separated by at most one day count as one independent event. Constant series
   (no wind or solar) have no events. Event coverage averages, over event types, the
   demand-weighted share of each type's days that falls in a set's years.
+* Known demand undercounts: :data:`DEMAND_UNDERCOUNTS` lists windows where metered
+  load, and so the demand profiles, fell short of weather-driven demand (load
+  shedding, storm outages, COVID-19). The results warn when one touches the model
+  regions; the demand data are not changed.
 """
 
 from __future__ import annotations
@@ -435,6 +439,306 @@ def vre_coverage_note(rd: RegionData) -> str | None:
         for tech, regions in rd.no_existing.items()
     ]
     return VRE_SOURCE_NOTE + " " + " ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Known demand undercounts
+# ---------------------------------------------------------------------------
+
+ALL_STATES = "all"
+
+# Weather-year windows where metered load, and so the ReEDS EER2025 demand profiles
+# benchmarked to it, fell short of the demand that weather would produce. Found from
+# residuals of a weather regression on EER2025 (2025 planning year), checked against
+# EIA-930. Dates are in UTC-6. ``affects_peak`` marks events at or near record peak
+# demand, where load shedding cut the peak itself.
+DEMAND_UNDERCOUNTS = [
+    {
+        "weather_year": 2016,
+        "event": "Hurricane Matthew",
+        "states": ("SC",),
+        "start": "2016-10-07",
+        "end": "2016-10-12",
+        "severity": "21% below expected on the worst day",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+    {
+        "weather_year": 2017,
+        "event": "Hurricane Irma",
+        "states": ("FL",),
+        "start": "2017-09-09",
+        "end": "2017-09-18",
+        "severity": "44% below expected on the worst day",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+    {
+        "weather_year": 2017,
+        "event": "October windstorm",
+        "states": ("ME",),
+        "start": "2017-10-30",
+        "end": "2017-11-04",
+        "severity": "21% below expected",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+    {
+        "weather_year": 2018,
+        "event": "Hurricane Florence",
+        "states": ("NC", "SC"),
+        "start": "2018-09-13",
+        "end": "2018-09-18",
+        "severity": "15% below expected",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+    {
+        "weather_year": 2020,
+        "event": "COVID-19 lockdowns",
+        "states": (ALL_STATES,),
+        "start": "2020-03-15",
+        "end": "2020-06-30",
+        "severity": "1 to 10 percentage points below expected in April to June",
+        "affects_peak": False,
+        "note": "Largest in MI, WY, MN, ND, WI, IN and OH; the end date is approximate.",
+    },
+    {
+        "weather_year": 2020,
+        "event": "Tropical Storm Isaias",
+        "states": ("NJ", "CT"),
+        "start": "2020-08-04",
+        "end": "2020-08-10",
+        "severity": "13% below expected",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+    {
+        "weather_year": 2020,
+        "event": "Hurricane Laura",
+        "states": ("LA",),
+        "start": "2020-08-26",
+        "end": "2020-09-14",
+        "severity": "14% below expected",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+    {
+        "weather_year": 2020,
+        "event": "Hurricane Delta",
+        "states": ("LA", "AR", "MS"),
+        "start": "2020-10-08",
+        "end": "2020-10-13",
+        "severity": "19% below expected",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+    {
+        "weather_year": 2021,
+        "event": "Winter Storm Uri load shedding",
+        "states": ("TX", "OK", "KS", "NE"),
+        "start": "2021-02-15",
+        "end": "2021-02-19",
+        "severity": (
+            "about 20% below expected; ERCOT load fell from about 66 to 44 GW in the "
+            "coldest hours"
+        ),
+        "affects_peak": True,
+        "note": (
+            "Rolling blackouts in ERCOT (TX); smaller SPP load shedding in OK, KS and "
+            "NE. Zone demand is a fixed share of state demand, so every TX zone carries "
+            "the dip, TX_EP (WECC) included."
+        ),
+    },
+    {
+        "weather_year": 2021,
+        "event": "Hurricane Ida",
+        "states": ("LA", "MS", "AR"),
+        "start": "2021-08-29",
+        "end": "2021-09-12",
+        "severity": "20% below expected",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+    {
+        "weather_year": 2022,
+        "event": "Hurricane Ian",
+        "states": ("FL",),
+        "start": "2022-09-29",
+        "end": "2022-10-03",
+        "severity": "12% below expected",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+    {
+        "weather_year": 2022,
+        "event": "Winter Storm Elliott rolling blackouts",
+        "states": ("TN", "KY", "NC", "SC"),
+        "start": "2022-12-23",
+        "end": "2022-12-24",
+        "severity": "a few hours; size not measured, likely a few percent at the peak",
+        "affects_peak": True,
+        "note": "Rolling blackouts in TVA (TN, KY) and Duke Energy (NC, SC).",
+    },
+    {
+        "weather_year": 2023,
+        "event": "December storm",
+        "states": ("ME",),
+        "start": "2023-12-18",
+        "end": "2023-12-21",
+        "severity": "28% below expected",
+        "affects_peak": False,
+        "note": "Storm outages.",
+    },
+]
+
+UNDERCOUNT_COLUMNS = [
+    "weather_year",
+    "event",
+    "start",
+    "end",
+    "states",
+    "regions",
+    "severity",
+    "affects_peak",
+    "note",
+]
+
+UNDERCOUNT_CAUSE = (
+    "The ReEDS EER2025 demand profiles follow metered historical load, so they keep "
+    "the drop when load was shed or lost to outages. ReEDS's 2024 calibration only "
+    "shifts each state's total for a weather year, spread evenly over every hour, so "
+    "the hourly shape still has the dip."
+)
+
+
+def undercount_table() -> pd.DataFrame:
+    """Every known undercount window, one row per event, with states as text."""
+    table = pd.DataFrame(DEMAND_UNDERCOUNTS)
+    table["states"] = table["states"].apply(" ".join)
+    return table[[c for c in UNDERCOUNT_COLUMNS if c != "regions"]]
+
+
+def region_states(region_map: dict[str, list[str]], zone_state) -> dict[str, list[str]]:
+    """Model region -> sorted states of its zones, from a zone -> state mapping."""
+    lookup = dict(zone_state)
+    return {
+        region: sorted({str(lookup[z]) for z in zones if z in lookup})
+        for region, zones in region_map.items()
+    }
+
+
+def demand_undercounts(states_by_region: dict[str, list[str]], years) -> pd.DataFrame:
+    """Known undercount windows that touch the model regions in ``years``.
+
+    ``states`` lists the event's states inside the model regions and ``regions`` the
+    regions that contain them. Rows that affect peak demand come first.
+    """
+    years = {int(y) for y in (years or ())}
+    rows = []
+    for event in DEMAND_UNDERCOUNTS:
+        if event["weather_year"] not in years:
+            continue
+        everywhere = ALL_STATES in event["states"]
+        hit = {
+            region: sorted(states if everywhere else set(states) & set(event["states"]))
+            for region, states in states_by_region.items()
+        }
+        hit = {region: states for region, states in hit.items() if states}
+        if not hit:
+            continue
+        states = sorted({s for ss in hit.values() for s in ss})
+        rows.append(
+            {
+                **event,
+                "states": (
+                    [ALL_STATES]
+                    if everywhere
+                    else [s for s in event["states"] if s in states]
+                ),
+                "regions": list(hit),
+            }
+        )
+    if not rows:
+        return pd.DataFrame(columns=UNDERCOUNT_COLUMNS)
+    found = pd.DataFrame(rows)[UNDERCOUNT_COLUMNS]
+    return found.sort_values(
+        ["affects_peak", "weather_year", "start"], ascending=[False, True, True]
+    ).reset_index(drop=True)
+
+
+def undercount_dates(start: str, end: str) -> str:
+    a, b = pd.Timestamp(start), pd.Timestamp(end)
+    if a.month == b.month:
+        return f"{a:%b} {a.day}–{b.day}, {b.year}"
+    return f"{a:%b} {a.day} – {b:%b} {b.day}, {b.year}"
+
+
+def _undercount_where(row, n_regions: int | None = None) -> str:
+    regions = list(row["regions"])
+    if ALL_STATES in row["states"]:
+        where = "every state"
+    else:
+        where = ", ".join(row["states"])
+    if n_regions and len(regions) == n_regions and n_regions > 3:
+        return f"{where}; all {n_regions} model regions"
+    return (
+        f"{where}; model region{'s' if len(regions) != 1 else ''} {', '.join(regions)}"
+    )
+
+
+def undercount_message(row, n_regions: int | None = None) -> str:
+    """A warning for one known undercount, stronger when it cut peak demand."""
+    head = (
+        f"{row['weather_year']} weather: {row['event']}, "
+        f"{undercount_dates(row['start'], row['end'])} ({_undercount_where(row, n_regions)})."
+    )
+    if row["affects_peak"]:
+        return (
+            f"{head} Demand is undercounted at peak: {row['severity']}. "
+            f"{UNDERCOUNT_CAUSE} Peak demand, and the capacity needed for resource "
+            f"adequacy, may be understated in runs that use {row['weather_year']}. The "
+            f"ranking and extreme weeks here also see this stretch as milder than it was."
+        )
+    return (
+        f"{head} Demand is undercounted: {row['severity']}. The profiles follow metered "
+        "load and keep this dip; ReEDS's calibration doesn't correct the hourly shape. "
+        "This mostly lowers energy outside peak periods."
+    )
+
+
+def undercount_short(row) -> str:
+    """A few words for a card or table cell: the event, its states, and if peak."""
+    where = "all states" if ALL_STATES in row["states"] else ", ".join(row["states"])
+    return (
+        f"{row['weather_year']} {row['event']} ({where}"
+        + ("; peak understated" if row["affects_peak"] else "")
+        + ")"
+    )
+
+
+def undercount_notes(found: pd.DataFrame, years) -> list[str]:
+    """Short notes on the known undercounts in ``years``."""
+    if found is None or found.empty:
+        return []
+    years = {int(y) for y in years}
+    return [
+        undercount_short(row)
+        for row in found.sort_values(["weather_year", "start"]).to_dict("records")
+        if int(row["weather_year"]) in years
+    ]
+
+
+def undercount_yaml_comment(found: pd.DataFrame) -> str:
+    """Comment lines for ``data.yml`` naming the known undercounts, or ''."""
+    if found is None or found.empty:
+        return ""
+    lines = ["#   Known demand undercounts in these years (metered load was cut):"]
+    for row in found.sort_values(["weather_year", "start"]).to_dict("records"):
+        lines.append(
+            f"#   - {undercount_short(row)}, {undercount_dates(row['start'], row['end'])}"
+        )
+    return "\n".join(lines) + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -1044,6 +1348,9 @@ class Selection:
     robustness: pd.DataFrame = field(default_factory=pd.DataFrame)
     robustness_scores: pd.DataFrame = field(default_factory=pd.DataFrame)
     messages: list[str] = field(default_factory=list)
+    undercounts: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=UNDERCOUNT_COLUMNS)
+    )
 
 
 def event_coverage(events: pd.DataFrame, rd: RegionData, sets) -> pd.DataFrame:
@@ -1184,6 +1491,9 @@ def select_weather_years(
         robust = flag_subset_extremes(
             robust[keep].reset_index(drop=True), weeks, events, rd
         )
+    undercounts = demand_undercounts(
+        region_states(region_map, data.zones["st"]), candidates
+    )
     return Selection(
         region_map=region_map,
         region_data=rd,
@@ -1209,6 +1519,7 @@ def select_weather_years(
         robustness=robust,
         robustness_scores=robust_scores,
         messages=messages,
+        undercounts=undercounts,
     )
 
 
@@ -1257,6 +1568,11 @@ def selection_csvs(sel: Selection) -> dict[str, str]:
         files["robustness_scores.csv"] = _years_as_text(sel.robustness_scores).to_csv(
             **fmt
         )
+    if not sel.undercounts.empty:
+        files["demand_undercounts.csv"] = sel.undercounts.assign(
+            states=sel.undercounts["states"].apply(" ".join),
+            regions=sel.undercounts["regions"].apply(" ".join),
+        ).to_csv(index=False)
     return files
 
 
@@ -1422,6 +1738,9 @@ CAVEATS = [
     "not for weekly swings.",
     "2014, 2015 and 2024 are not in the demand, wind and solar profiles.",
     "Days are in each zone's local standard time.",
+    "Demand follows metered load, so load shedding, storm outages and COVID-19 "
+    "lockdowns leave dips that weather alone would not cause (see Known demand "
+    "undercounts).",
 ]
 
 
@@ -1493,6 +1812,10 @@ def summary_markdown(sel: Selection) -> str:
     lines += [f"> {m}" for m in sel.messages]
     if sel.messages:
         lines.append("")
+    n_regions = len(sel.region_map)
+    for row in sel.undercounts.to_dict("records"):
+        if row["affects_peak"]:
+            lines += [f"> **Warning:** {undercount_message(row, n_regions)}", ""]
     lines += ["## Recommendation", ""]
     best = {}
     for n, g in sel.subsets.groupby("n_years"):
@@ -1511,15 +1834,25 @@ def summary_markdown(sel: Selection) -> str:
             f"score {row['score']:.3f}",
             f"contains {', '.join(flags) or 'none of the system worst weeks'}",
         ] + set_details(row, len(sel.years), sel.near_ties.get(n))
+        undercounts = undercount_notes(sel.undercounts, row["weather_years"])
+        if undercounts:
+            details.append("known demand undercounts: " + "; ".join(undercounts))
         lines.append(
             f"* **{label}: {_fmt_years(row['weather_years'])}** ({'; '.join(details)})"
         )
     robust = robust_picks(sel)
     for r in robust.itertuples():
+        undercounts = undercount_notes(sel.undercounts, r.weather_years)
         lines.append(
             f"* **Most robust {r.n_years}-year set: {_fmt_years(r.weather_years)}** "
             f"(at most {r.max_regret:.1%} worse than the best across settings, "
-            f"{r.mean_regret:.1%} on average; rank {r.default_rank} under the chosen settings)"
+            f"{r.mean_regret:.1%} on average; rank {r.default_rank} under the chosen settings"
+            + (
+                "; known demand undercounts: " + "; ".join(undercounts)
+                if undercounts
+                else ""
+            )
+            + ")"
         )
     lines += ["", "Paste one of these into `data.yml`:", "", "```yaml"]
     for n, row in best.items():
@@ -1622,6 +1955,33 @@ def summary_markdown(sel: Selection) -> str:
         lines.append("|---|" + "---:|" * len(table.columns))
         for event, row in table.iterrows():
             lines.append(f"| {event} | " + " | ".join(str(int(v)) for v in row) + " |")
+    if not sel.undercounts.empty:
+        lines += [
+            "",
+            "## Known demand undercounts",
+            "",
+            UNDERCOUNT_CAUSE
+            + " These windows touch your model regions in the candidate years. Load "
+            "shedding at peak (marked Yes) can understate peak demand and resource "
+            "adequacy needs; the others mostly lower energy.",
+            "",
+            "| Year | Event | Dates | States | Model regions | Severity | Peak |",
+            "|---:|---|---|---|---|---|---|",
+        ]
+        for row in sel.undercounts.sort_values(["weather_year", "start"]).to_dict(
+            "records"
+        ):
+            states = "all" if ALL_STATES in row["states"] else ", ".join(row["states"])
+            regions = (
+                f"all {n_regions}"
+                if len(row["regions"]) == n_regions and n_regions > 3
+                else ", ".join(row["regions"])
+            )
+            lines.append(
+                f"| {row['weather_year']} | {row['event']} | "
+                f"{undercount_dates(row['start'], row['end'])} | {states} | {regions} | "
+                f"{row['severity']} | {'Yes' if row['affects_peak'] else 'No'} |"
+            )
     hydro_note, temp_note = context_notes(sel)
     if hydro_note:
         lines += ["", hydro_note]

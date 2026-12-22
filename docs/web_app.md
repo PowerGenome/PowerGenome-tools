@@ -1130,6 +1130,13 @@ Step 1. See [Weather-Year Selection](weather_years.md) for the method.
     technology. It is left out of that region's scores and event counts, and the region's
     net load has no output from it. The results name any such regions.
 
+!!! warning "Demand is undercounted where load was shed or lost"
+    The demand profiles follow metered load. Winter Storm Uri (2021: TX, OK, KS, NE) and
+    Winter Storm Elliott (2022: TN, KY, NC, SC) load shedding cut peak demand, so those
+    years can understate peak demand and resource adequacy needs. Hurricanes, storms and
+    the 2020 COVID-19 lockdowns mostly lower energy. The step warns when an event touches
+    your model regions. See [Known demand undercounts](weather_years.md#known-demand-undercounts).
+
 1. Set the options, or keep the defaults:
     * **Largest set of years**: the biggest set to search, from 1 to 4 years (default 3).
     * Under **Advanced** (collapsed by default):
@@ -1169,9 +1176,14 @@ Step 1. See [Weather-Year Selection](weather_years.md) for the method.
       weeks, and each region's worst week.
     * **Context and caveats**: hydro by year, heat days on the 1998–2024 record, and the
       method's limits.
+    * **Known demand undercounts**: load shedding, storm outages or COVID-19 lockdowns in
+      your model regions and candidate years. Events that cut peak demand also get a
+      warning above the cards, and each card and ranking row names the events in its
+      years.
 4. Click **Use** on a year or set, or type years into **Weather years for `data.yml`**. The
    preview shows the line that will be written, such as `weather_year: [2011, 2021]`, and
-   flags years that are not available.
+   flags years that are not available. It also warns about known demand undercounts in
+   those years for your model regions; the exported `data.yml` lists them in a comment.
 
 **Download report and CSVs (ZIP)** saves `summary.md` and the CSV tables. If you change
 the model regions or the zone set after ranking, the step says so; rank again to update the

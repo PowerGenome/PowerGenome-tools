@@ -65,6 +65,23 @@ test.describe('Weather Years step', () => {
         await expect(page.locator('#settingsYamlOut')).toHaveValue(new RegExp(`\\n${setting.replace(/[[\]]/g, '\\$&')}\\n`));
     });
 
+    test('warns about known demand undercounts in Texas', async () => {
+        const page = suite.getPage();
+        await defineRegions(page, 'region_aggregations:\n  ERCOT: [TX_N, TX_HOU, TX_S, TX_W]\n');
+        await goToWizardStep(page, 9);
+        await page.locator('#runWeatherYearsBtn').click();
+        await expect(page.locator('#weatherYearStatus')).toHaveClass(/success/, { timeout: 120000 });
+        const results = page.locator('#weatherYearResults');
+        await expect(results.locator('.wy-undercount-warning')).toHaveCount(1);
+        await expect(results.locator('.wy-undercount-warning')).toContainText('Winter Storm Uri');
+        await expect(results).toContainText('Known demand undercounts');
+
+        await page.locator('#weatherYearSelection').fill('2019, 2021');
+        await expect(page.locator('#weatherYearUndercounts')).toContainText('Peak demand may be understated');
+        await page.locator('#weatherYearSelection').fill('2019');
+        await expect(page.locator('#weatherYearUndercounts')).toBeEmpty();
+    });
+
     test('flags results as stale when regions change', async () => {
         const page = suite.getPage();
         await defineRegions(page, REGIONS_YAML);

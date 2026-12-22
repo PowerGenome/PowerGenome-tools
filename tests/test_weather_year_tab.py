@@ -442,3 +442,94 @@ def test_workflow_saves_weather_year_controls(app):
 
 def test_pyscript_loads_weather_year_module():
     assert '"./weather_year_utils.py"' in (WEB / "pyscript.toml").read_text()
+
+
+# ---------------------------------------------------------------------------
+# Known demand undercounts
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def texas_regions(app, clean_state, monkeypatch):
+    clean_state.region_aggregations = {"ERCOT": ["TX_N", "TX_HOU"], "West": ["CA_N"]}
+    monkeypatch.setattr(
+        app.state,
+        "hierarchy_df",
+        pd.DataFrame({"ba": ["TX_N", "TX_HOU", "CA_N"], "st": ["TX", "TX", "CA"]}),
+    )
+    return clean_state
+
+
+def test_preview_warns_about_undercounts_in_typed_years(app, dom, texas_regions):
+    doc = dom(weatherYearSelection="2021", weatherYearUndercounts="")
+    app.update_weather_year_preview()
+    warnings = doc.elements["weatherYearUndercounts"].innerHTML
+    assert warnings.count("wy-undercount-warning") == 1
+    assert "<strong>Peak demand may be understated. </strong>" in warnings
+    assert "Winter Storm Uri" in warnings and "model region ERCOT" in warnings
+    doc.elements["weatherYearSelection"].value = "2019"
+    app.update_weather_year_preview()
+    assert doc.elements["weatherYearUndercounts"].innerHTML == ""
+    doc.elements["weatherYearSelection"].value = "2020"
+    app.update_weather_year_preview()
+    warnings = doc.elements["weatherYearUndercounts"].innerHTML
+    assert "COVID-19" in warnings and "Peak demand may be understated" not in warnings
+    doc.elements["weatherYearSelection"].value = ""
+    app.update_weather_year_preview()
+    warnings = doc.elements["weatherYearUndercounts"].innerHTML
+    assert warnings.count("wy-undercount-warning") == 1
+    assert (
+        "All 15 years will be used" in warnings and "2021 Winter Storm Uri" in warnings
+    )
+    doc.elements["weatherYearSelection"].value = "2014"
+    app.update_weather_year_preview()
+    assert doc.elements["weatherYearUndercounts"].innerHTML == ""
+
+
+def test_preview_has_no_undercount_warning_without_regions(app, dom, clean_state):
+    clean_state.region_aggregations = None
+    clean_state.selected_bas = set()
+    doc = dom(weatherYearSelection="2021", weatherYearUndercounts="")
+    app.update_weather_year_preview()
+    assert doc.elements["weatherYearUndercounts"].innerHTML == ""
+
+
+def test_data_yml_notes_undercounts_in_chosen_years(app, dom, texas_regions):
+    dom(weatherYearSelection="2019, 2021")
+    text = app.generate_data_settings()
+    assert "#   Known demand undercounts in these years" in text
+    assert "2021 Winter Storm Uri load shedding (TX; peak understated)" in text
+    assert yaml.safe_load(text)["weather_year"] == [2019, 2021]
+    dom(weatherYearSelection="2019")
+    assert "Known demand undercounts" not in app.generate_data_settings()
+
+
+@needs_data
+def test_results_html_warns_about_undercounts(app):
+    wy = app.wy
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    sel = wy.select_weather_years(
+        data,
+        {"ERCOT": ["TX_N", "TX_HOU"], "FL": ["FL_N", "FL_S"]},
+        years=[2017, 2019, 2021],
+        sizes=(1, 2),
+    )
+    page = app.weather_year_results_html(sel)
+    peak = page.index("Peak demand may be understated")
+    assert peak < page.index("Recommended")
+    assert page.count("Peak demand may be understated") == 1
+    assert "Known demand undercounts (2 in your regions)" in page
+    assert "Known demand undercount: 20" in page
+    assert '<th class="left">Known demand undercounts</th>' in page
+    assert "Winter Storm Uri load shedding (peak)" in page
+    for tag in ("table", "details", "tr", "div"):
+        assert page.count(f"<{tag}") == page.count(f"</{tag}>")
+
+
+def test_index_explains_metered_demand_and_has_warning_slot():
+    page = (ROOT / "web" / "index.html").read_text()
+    assert 'id="weatherYearUndercounts"' in page
+    assert page.index('id="weatherYearPreview"') < page.index(
+        'id="weatherYearUndercounts"'
+    )
+    assert "Demand follows metered load." in page
