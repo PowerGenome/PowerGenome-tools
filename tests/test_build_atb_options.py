@@ -824,3 +824,25 @@ def test_download_raises_on_lfs_pointer_from_non_github_url(tmp_path, monkeypatc
 
     with pytest.raises(RuntimeError, match="LFS pointer"):
         _mod.download_to_temp(url)
+
+
+def test_index_uses_data_pages_the_web_app_can_read(tmp_path, monkeypatch):
+    """fastparquet, the app's reader, fails on version 2 data pages."""
+    parquet = _write_parquet(tmp_path, [_row()])
+    out = tmp_path / "options.parquet"
+    options = {}
+    write = pd.DataFrame.to_parquet
+
+    def to_parquet(self, *args, **kwargs):
+        options.update(kwargs)
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", to_parquet)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["build_atb_options.py", "--parquet", str(parquet), "--out", str(out)],
+    )
+    assert _mod.main() == 0
+    assert options["engine"] == "pyarrow"
+    assert options["data_page_version"] == "1.0"
