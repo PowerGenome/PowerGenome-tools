@@ -227,6 +227,8 @@ class RegionData:
     exact_peaks: dict[str, str]
     notes: list[str] = field(default_factory=list)
     no_existing: dict[str, list[str]] = field(default_factory=dict)
+    # (mean MW, peak MW) by weather year and region, from hourly demand if available.
+    yearly_demand: tuple[pd.DataFrame, pd.DataFrame] | None = None
 
     @property
     def all_regions(self) -> list[str]:
@@ -277,6 +279,38 @@ def coincident_demand_peak(data: WeatherData, zones: list[str]) -> pd.Series | N
     peak = grouped.max()[grouped.size() == 24]
     peak.index = peak.index.rename("date")
     return peak
+
+
+def yearly_hourly_demand(
+    data: WeatherData, members: dict[str, list[str]]
+) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    """Mean and coincident peak demand (MW) by weather year for each set of zones.
+
+    A weather year is a block of UTC hours, as ``weather_year`` selects it. Local-day
+    data would move the evening of December 31 into the wrong year. Returns None when
+    hourly state demand is not available.
+    """
+    meta = data.zones
+    if data.state_demand is None or "state_demand_share" not in meta.columns:
+        return None
+    states = data.state_demand.columns
+    shares = pd.DataFrame(
+        {
+            region: meta.loc[zones].groupby("st")["state_demand_share"].sum()
+            for region, zones in members.items()
+        }
+    )
+    shares = shares.reindex(states).fillna(0.0)
+    hourly = data.state_demand.to_numpy(dtype="float64")
+    years = data.state_demand.index.year
+    mean, peak = {}, {}
+    for year in sorted(set(years)):
+        demand = hourly[years == year] @ shares.to_numpy()
+        mean[year], peak[year] = demand.mean(axis=0), demand.max(axis=0)
+    return tuple(
+        pd.DataFrame.from_dict(d, orient="index", columns=shares.columns)
+        for d in (mean, peak)
+    )
 
 
 def aggregate_regions(
@@ -415,6 +449,7 @@ def aggregate_regions(
         exact_peaks=exact,
         notes=notes,
         no_existing={k: v for k, v in no_existing.items() if v},
+        yearly_demand=yearly_hourly_demand(data, members),
     )
 
 
@@ -1264,14 +1299,17 @@ def selection_csvs(sel: Selection) -> dict[str, str]:
 def demand_by_year(rd: RegionData) -> pd.DataFrame:
     """Total and peak demand per region and weather year, against the full record.
 
-    ``demand_twh`` is mean demand over 8,760 hours, so leap years and dropped partial
-    days don't bias it. ``demand_vs_mean`` is relative to the equal-weight mean of all
+    Values come from hourly demand by UTC weather year, or from the daily data when
+    hourly demand is not available. ``demand_twh`` is mean demand over 8,760 hours. ``demand_vs_mean`` is relative to the equal-weight mean of all
     years, and ``peak_vs_max`` to the highest peak in any year (so never above 0).
     """
-    mean = rd.daily["demand_mean_mw"]
-    peak = rd.daily["demand_peak_mw"]
-    energy = mean.groupby(mean.index.year).mean() * 8760 / 1e6
-    peak = peak.groupby(peak.index.year).max() / 1e3
+    if rd.yearly_demand is not None:
+        mean, peak = rd.yearly_demand
+    else:
+        mean, peak = rd.daily["demand_mean_mw"], rd.daily["demand_peak_mw"]
+        mean = mean.groupby(mean.index.year).mean()
+        peak = peak.groupby(peak.index.year).max()
+    energy, peak = mean * 8760 / 1e6, peak / 1e3
     frames = {
         "demand_twh": energy,
         "peak_gw": peak,

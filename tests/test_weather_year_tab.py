@@ -473,6 +473,36 @@ def test_demand_by_year_references(app, selection):
 
 
 @needs_data
+def test_demand_by_year_uses_utc_weather_years(app):
+    """Colorado's 2017 local New Year's Eve peak is in weather year 2018."""
+    wy = app.wy
+    raw = pd.read_parquet(DATA_DIR / "state_hourly_demand.parquet")
+    year = pd.to_datetime(raw["utc_hour"].astype("int64"), unit="h").dt.year
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    rd = wy.aggregate_regions(data, {"E": ["CO_E"], "W": ["CO_W"]})
+    demand = wy.demand_by_year(rd).pivot(index="year", columns="region")
+    share = data.zones.loc[["CO_E", "CO_W"], "state_demand_share"]
+    state = raw["CO"].groupby(year)
+    for region, s in {
+        "E": share.iloc[0],
+        "W": share.iloc[1],
+        "System": share.sum(),
+    }.items():
+        peak = state.max() * s / 1e3
+        assert demand["peak_gw"][region].to_numpy() == pytest.approx(peak.to_numpy())
+        energy = state.sum() * s / 1e6
+        assert demand["demand_twh"][region].to_numpy() == pytest.approx(
+            energy.to_numpy()
+        )
+    assert demand["peak_vs_max"]["E"][2018] == pytest.approx(-0.0868, abs=1e-4)
+
+    # Without the hourly file, the daily data still give every year.
+    data.state_demand = None
+    fallback = wy.demand_by_year(wy.aggregate_regions(data, {"E": ["CO_E"]}))
+    assert len(fallback) == 15
+
+
+@needs_data
 def test_demand_chart_html(app, selection):
     demand = app.wy.demand_by_year(selection.region_data)
     page = app.weather_demand_html(

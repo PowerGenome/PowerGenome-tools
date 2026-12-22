@@ -82,7 +82,8 @@ full record. Each strip is one option or one model region:
 
 Total demand is relative to the equal-weight average of all 15 years, whatever the
 recent-year weight. Peak demand is relative to the highest hourly peak in any year, so 0%
-means the option includes the region's peak year. All strips in a column share one scale.
+means the option includes the region's peak year. Both come from hourly demand for each
+weather year's 8,760 UTC hours, the hours that `weather_year` selects. All strips in a column share one scale.
 
 The top panel compares options for the whole system. The lower panel shows the option you
 click for every model region, with the largest peak shortfall first by default. An option
