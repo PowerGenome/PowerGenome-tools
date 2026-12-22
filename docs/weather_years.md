@@ -70,6 +70,28 @@ Use the extreme-weeks table to decide whether a stressful week, for example a wi
 net-load peak, lies outside the chosen years. If it does, you can add that week's year,
 or treat the week as an extreme period in time clustering.
 
+### Total and peak demand
+
+The **Total and peak demand vs. all 15 years** chart shows what each option keeps of the
+full record. Each strip is one option or one model region:
+
+* The gray band runs from the lowest to the highest of the 15 years, with a tick for each.
+* Blue dots are the option's years.
+* The dark line, and the percentage beside the strip, is the option's value: the
+  **average** of its years for total demand, and the **highest** of its years for peak.
+
+Total demand is relative to the equal-weight average of all 15 years, whatever the
+recent-year weight. Peak demand is relative to the highest hourly peak in any year, so 0%
+means the option includes the region's peak year. All strips in a column share one scale.
+
+The top panel compares options for the whole system. The lower panel shows the option you
+click for every model region, with the largest peak shortfall first by default. An option
+can match total demand closely and still miss a region's peak by 10% or more, because
+regions peak in different years. Zones in one state share a demand shape, so model regions
+that split a state show the same percentages.
+
+### Report
+
 **Download report and CSVs (ZIP)** saves these files:
 
 | File | Contents |
@@ -78,6 +100,7 @@ or treat the week as an extreme period in time clustering.
 | `year_typicality.csv` | Score per region, year and variable, plus `all` and `no_temp` |
 | `year_ranking.csv` | Demand-weighted mean score per year, and its worst region |
 | `year_subsets.csv` | Top 5 sets for each size, which system extremes each contains, and its event coverage overall and by event type |
+| `demand_by_year.csv` | Total demand (TWh) and peak (GW) by region and year, and each relative to the 15-year average and highest peak, as a fraction |
 | `event_counts.csv` | Event days and independent events by event type, region and year |
 | `extreme_weeks.csv` | Top 10 non-overlapping 7-day windows per region, on three net-load measures |
 | `hydro_years.csv` | Annual hydro energy as % of average, and the lowest 30-day hydro |

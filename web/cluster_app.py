@@ -300,6 +300,11 @@ class AppState:
         self.weather_data_zone_set = None
         self.weather_selection = None  # last wy.Selection
         self.weather_selection_key = None  # zone set and regions it was run for
+        self.weather_demand = None  # wy.demand_by_year for weather_selection
+        self.weather_demand_years = None  # years highlighted in the demand chart
+        self.weather_demand_input = None  # last years the chart took from the input
+        self.weather_demand_sort = "peak"
+        self.weather_demand_singles = False  # list every single year as an option
 
 
 state = AppState()
@@ -9443,6 +9448,12 @@ def update_weather_year_preview(event=None):
         if years
         else "Not set: PowerGenome will use all 15 years."
     )
+    if state.weather_demand is not None and years != state.weather_demand_input:
+        state.weather_demand_input = years
+        state.weather_demand_years = years or _default_demand_years(
+            state.weather_selection
+        )
+        render_weather_demand()
 
 
 def use_weather_years(text):
@@ -9520,6 +9531,282 @@ def _wy_use_button(years):
     )
 
 
+# Demand chart: how each option's total and peak demand compare with all 15 years.
+# Every row is one strip per measure on a shared % scale, so the system, the options
+# and any number of regions line up; only the chosen years are colored.
+_WY_DEMAND_SORTS = {
+    "peak": "Largest peak shortfall",
+    "demand": "Largest difference in total demand",
+    "size": "Largest region",
+    "name": "Name",
+}
+_WY_DEMAND_MEASURES = (
+    ("demand_vs_mean", "demand_twh", "TWh"),
+    ("peak_vs_max", "peak_gw", "GW"),
+)
+
+
+def _default_demand_years(sel):
+    """The best set of the largest size searched."""
+    best = sel.subsets[sel.subsets["rank"] == 1].sort_values("n_years")
+    return [int(y) for y in best["weather_years"].iloc[-1]]
+
+
+def _demand_options(sel, view, entered=None, singles=False):
+    """(label, years) for each row of the options panel, without repeats."""
+    best = sel.subsets[sel.subsets["rank"] == 1].sort_values("n_years")
+    robust = wy.robust_picks(sel).set_index("n_years")
+    options = []
+    for r in best.to_dict("records"):
+        n = int(r["n_years"])
+        options.append((wy.set_label(n, sel.required), r["weather_years"]))
+        if n in robust.index:
+            options.append(
+                (f"Most robust {n}-year set", robust.loc[n]["weather_years"])
+            )
+    if entered:
+        options.append(("Your years", entered))
+    if singles:
+        options += [("Single year", [y]) for y in sel.candidates]
+    options.append(("Single year" if len(view) == 1 else "Set of years", view))
+    unique = {}
+    for label, years in options:
+        unique.setdefault(tuple(sorted(int(y) for y in years)), label)
+    return [(label, list(years)) for years, label in unique.items()]
+
+
+def _demand_scale(values):
+    """Axis (low, high, ticks) covering the values, with at most six round ticks."""
+    low, high = min(float(values.min()), 0.0), max(float(values.max()), 0.0)
+    span = max(high - low, 0.005)
+    low, high = low - 0.05 * span, high + 0.05 * span
+    steps = (0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5)
+    step = next((s for s in steps if (high - low) / s <= 6), 1.0)
+    ticks = [
+        i * step for i in range(math.ceil(low / step), math.floor(high / step) + 1)
+    ]
+    return low, high, ticks
+
+
+def _signed_pct(value, digits=1):
+    text = f"{value:+.{digits}%}"
+    if not text.strip("+-0.%"):
+        text = text[1:]
+    return text.replace("-", "\N{MINUS SIGN}")
+
+
+def _amount(value, unit):
+    digits = 0 if value >= 100 else 1 if value >= 10 else 2
+    return f"{value:,.{digits}f} {unit}"
+
+
+def _demand_strip(rows, years, measure, scale):
+    """One region's strip: 15-year range, a tick per year, and the chosen years."""
+    pct, amount, unit = measure
+    low, high, ticks = scale
+    is_peak = pct == "peak_vs_max"
+
+    def x(value):
+        return f"{100 * (value - low) / (high - low):.2f}%"
+
+    values = dict(zip(rows["year"], rows[pct]))
+    amounts = dict(zip(rows["year"], rows[amount]))
+    chosen = [y for y in values if y in years]
+    pick = max if is_peak else (lambda v: sum(v) / len(v))
+    value = pick([values[y] for y in chosen])
+    lo_year, hi_year = min(values, key=values.get), max(values, key=values.get)
+
+    tip = [f"{rows['region'].iloc[0]}: {'peak' if is_peak else 'total'} demand"]
+    if len(chosen) > 1:
+        tip.append(
+            f"{_amount(pick([amounts[y] for y in chosen]), unit)} ({_signed_pct(value)}) "
+            f"{'highest' if is_peak else 'average'} of chosen years"
+        )
+    tip += [
+        f"{_amount(amounts[y], unit)} ({_signed_pct(values[y])}) in {y}" for y in chosen
+    ]
+    if not is_peak:
+        tip.append(f"All years: average {_amount(rows[amount].mean(), unit)}")
+    tip.append(
+        f"{'All years: from' if is_peak else 'Range:'} {_amount(amounts[lo_year], unit)} "
+        f"({lo_year}) to {_amount(amounts[hi_year], unit)} ({hi_year})"
+    )
+    tip = html.escape("\n".join(tip), quote=True).replace("\n", "&#10;")
+
+    left = 100 * (values[lo_year] - low) / (high - low)
+    width = 100 * (values[hi_year] - values[lo_year]) / (high - low)
+    marks = [
+        f'<line class="{"wy-zero" if abs(t) < 1e-9 else "wy-grid"}" '
+        f'x1="{x(t)}" x2="{x(t)}" y1="0" y2="100%"/>'
+        for t in ticks
+    ]
+    marks.append(
+        f'<rect class="wy-range" x="{left:.2f}%" width="{width:.2f}%" y="7" height="8" rx="2"/>'
+    )
+    marks += [
+        f'<line class="wy-year" x1="{x(v)}" x2="{x(v)}" y1="7" y2="15"/>'
+        for y, v in values.items()
+        if y not in chosen
+    ]
+    marks.append(
+        f'<line class="wy-value" x1="{x(value)}" x2="{x(value)}" y1="2" y2="20"/>'
+    )
+    marks += [
+        f'<circle class="wy-dot" cx="{x(values[y])}" cy="11" r="4"/>' for y in chosen
+    ]
+    return (
+        f'<td class="wy-strip" data-wy-tip="{tip}"><svg role="img" aria-label="{tip}">'
+        f'{"".join(marks)}</svg></td><td class="wy-pct">{_signed_pct(value)}</td>'
+    )
+
+
+def _demand_axis(scale):
+    low, high, ticks = scale
+    labels = "".join(
+        f'<text x="{100 * (t - low) / (high - low):.2f}%" y="10">'
+        f"{_signed_pct(t, 0 if abs(t * 100 - round(t * 100)) < 1e-6 else 1)}</text>"
+        for t in ticks
+    )
+    return f'<svg class="wy-axis" aria-hidden="true">{labels}</svg>'
+
+
+def _demand_table(first_header, body, scales, region):
+    return (
+        f'<div class="wy-demand-scroll" tabindex="0" role="region" aria-label="{region}">'
+        '<table class="wy-demand-table"><colgroup><col class="wy-col-name"/><col/>'
+        '<col class="wy-col-pct"/><col/><col class="wy-col-pct"/></colgroup>'
+        f'<thead><tr><th class="wy-name">{first_header}</th>'
+        '<th colspan="2">Total demand<span>vs. 15-year average</span></th>'
+        '<th colspan="2">Peak demand<span>vs. highest 15-year peak</span></th></tr>'
+        f"<tr><th></th><th>{_demand_axis(scales[0])}</th><th></th>"
+        f"<th>{_demand_axis(scales[1])}</th><th></th></tr></thead>"
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def weather_demand_html(sel, demand, years, entered=None, sort="peak", singles=False):
+    """The demand chart: options for the whole system, then one option by region."""
+    esc = html.escape
+    years = sorted(int(y) for y in years)
+    scales = [_demand_scale(demand[m[0]]) for m in _WY_DEMAND_MEASURES]
+    by_region = dict(tuple(demand.groupby("region", sort=False)))
+    regions = sel.region_data.regions
+    top = wy.SYSTEM if len(regions) > 1 else regions[0]
+    top_name = "Whole system" if len(regions) > 1 else top
+
+    def strips(region, chosen):
+        return "".join(
+            _demand_strip(by_region[region], chosen, m, s)
+            for m, s in zip(_WY_DEMAND_MEASURES, scales)
+        )
+
+    total = by_region[top]
+    peak = total.loc[total["peak_gw"].idxmax()]
+    parts = [
+        '<div class="wy-legend">'
+        '<span><i class="wy-key-range"></i>Range of all 15 years, with a tick for each</span>'
+        '<span><i class="wy-key-dot"></i>Chosen years</span>'
+        '<span><i class="wy-key-value"></i>Value for the option: average total demand, '
+        "highest peak</span></div>",
+        f'<div class="wy-demand-head"><h4>{esc(top_name)}: compare options</h4>'
+        '<label><input type="checkbox" id="weatherDemandSingles" '
+        f'onchange="setWeatherDemandSingles(this.checked)"{" checked" if singles else ""}/> '
+        "Show every single year</label></div>"
+        f'<p class="wy-notes">All 15 years: average {_amount(total["demand_twh"].mean(), "TWh")} '
+        f'per year, highest peak {_amount(peak["peak_gw"], "GW")} ({int(peak["year"])}).'
+        + (" Click an option to see it by region." if len(regions) > 1 else "")
+        + "</p>",
+    ]
+    body = []
+    for label, option in _demand_options(sel, years, entered, singles):
+        text = _wy_years_text(option)
+        active = option == years
+        body.append(
+            f'<tr{" class=wy-active" if active else ""}><th scope="row" class="wy-name">'
+            f'<button type="button" aria-pressed="{str(active).lower()}" '
+            f"onclick=\"viewWeatherDemand('{text}')\"><b>{text}</b>"
+            f"<small>{esc(label)}</small></button></th>{strips(top, option)}</tr>"
+        )
+    parts.append(
+        _demand_table("Option", "".join(body), scales, "Demand by weather-year option")
+    )
+    if len(regions) == 1:
+        return "".join(parts)
+
+    values = wy.demand_for_years(demand, years).loc[regions]
+    order = {
+        "peak": values["peak_vs_max"],
+        "demand": -values["demand_vs_mean"].abs(),
+        "size": -sel.region_data.weights.reindex(regions),
+        "name": pd.Series(range(len(regions)), index=sorted(regions, key=str.lower)),
+    }[sort]
+    order = order.sort_values(kind="stable").index
+    short = int((values["peak_vs_max"] < -0.1).sum())
+    furthest = values["demand_vs_mean"].abs().max()
+    choices = "".join(
+        f'<option value="{key}"{" selected" if key == sort else ""}>{text}</option>'
+        for key, text in _WY_DEMAND_SORTS.items()
+    )
+    parts.append(
+        f'<div class="wy-demand-head"><h4>By model region: {_wy_years_text(years)}</h4>'
+        '<label>Sort by <select id="weatherDemandSort" '
+        f'onchange="sortWeatherDemand(this.value)">{choices}</select></label></div>'
+        f'<p class="wy-notes">The peak is more than 10% below the 15-year peak in {short} of '
+        f"{len(regions)} regions. Total demand is within {furthest:.1%} of average in every "
+        "region.</p>"
+    )
+    body = "".join(
+        f'<tr><th scope="row" class="wy-name" title="{esc(region, quote=True)}">'
+        f"{esc(region)}</th>{strips(region, years)}</tr>"
+        for region in order
+    )
+    parts.append(_demand_table("Region", body, scales, "Demand by model region"))
+    return "".join(parts)
+
+
+def render_weather_demand():
+    """Redraw the demand chart from the current options."""
+    el = document.getElementById("weatherYearDemand")
+    if el is None or state.weather_demand is None:
+        return
+    el.innerHTML = weather_demand_html(
+        state.weather_selection,
+        state.weather_demand,
+        state.weather_demand_years,
+        entered=state.weather_demand_input,
+        sort=state.weather_demand_sort,
+        singles=state.weather_demand_singles,
+    )
+
+
+def _rerender_weather_demand(focus):
+    """Redraw, keeping keyboard focus and the options panel's scroll position."""
+    scroller = document.querySelector("#weatherYearDemand .wy-demand-scroll")
+    top = scroller.scrollTop if scroller else 0
+    render_weather_demand()
+    scroller = document.querySelector("#weatherYearDemand .wy-demand-scroll")
+    if scroller:
+        scroller.scrollTop = top
+    target = document.querySelector(f"#weatherYearDemand {focus}")
+    if target:
+        target.focus()
+
+
+def view_weather_demand(text):
+    state.weather_demand_years = wy.parse_weather_years(text, WEATHER_YEARS)
+    _rerender_weather_demand('button[aria-pressed="true"]')
+
+
+def sort_weather_demand(key):
+    state.weather_demand_sort = key if key in _WY_DEMAND_SORTS else "peak"
+    _rerender_weather_demand("#weatherDemandSort")
+
+
+def set_weather_demand_singles(checked):
+    state.weather_demand_singles = bool(checked)
+    _rerender_weather_demand("#weatherDemandSingles")
+
+
 def weather_year_results_html(sel):
     """HTML for the Step 9 results: best sets, rankings, extreme weeks, context."""
     esc = html.escape
@@ -9564,6 +9851,11 @@ def weather_year_results_html(sel):
                 f"{_wy_use_button(r['weather_years'])}</div>"
             )
     parts.append("</div></div>")
+
+    parts.append(
+        '<details class="section" open><summary><strong>Total and peak demand vs. all '
+        '15 years</strong></summary><div id="weatherYearDemand"></div></details>'
+    )
 
     parts.append(
         '<details class="section" open><summary><strong>Single-year ranking</strong>'
@@ -9738,6 +10030,14 @@ async def _run_weather_years():
         document.getElementById("weatherYearResults").innerHTML = (
             weather_year_results_html(sel)
         )
+        try:
+            entered = selected_weather_years()
+        except ValueError:
+            entered = None
+        state.weather_demand = wy.demand_by_year(sel.region_data)
+        state.weather_demand_input = entered
+        state.weather_demand_years = entered or _default_demand_years(sel)
+        render_weather_demand()
         set_weather_year_status(
             f"Ranked {len(sel.candidates)} of {len(sel.years)} weather years for "
             f"{len(region_map)} model region(s) in {time.time() - started:.0f} s. Click Use on a year or set, "
@@ -9756,6 +10056,9 @@ def on_run_weather_years(event):
 
 
 window.useWeatherYears = create_proxy(use_weather_years)
+window.viewWeatherDemand = create_proxy(view_weather_demand)
+window.sortWeatherDemand = create_proxy(sort_weather_demand)
+window.setWeatherDemandSingles = create_proxy(set_weather_demand_singles)
 window.refreshWeatherYearStep = create_proxy(refresh_weather_year_step)
 window.downloadWeatherYearReport = create_proxy(download_weather_year_report)
 

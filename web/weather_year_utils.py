@@ -1246,6 +1246,7 @@ def selection_csvs(sel: Selection) -> dict[str, str]:
         "year_typicality.csv": sel.typicality.to_csv(**fmt),
         "year_ranking.csv": sel.ranking.to_csv(**fmt),
         "year_subsets.csv": subsets.to_csv(**fmt),
+        "demand_by_year.csv": demand_by_year(sel.region_data).to_csv(**fmt),
         "event_counts.csv": sel.events.to_csv(index=False),
         "extreme_weeks.csv": sel.weeks.to_csv(**fmt),
         "hydro_years.csv": sel.hydro.to_csv(**fmt),
@@ -1258,6 +1259,46 @@ def selection_csvs(sel: Selection) -> dict[str, str]:
             **fmt
         )
     return files
+
+
+def demand_by_year(rd: RegionData) -> pd.DataFrame:
+    """Total and peak demand per region and weather year, against the full record.
+
+    ``demand_twh`` is mean demand over 8,760 hours, so leap years and dropped partial
+    days don't bias it. ``demand_vs_mean`` is relative to the equal-weight mean of all
+    years, and ``peak_vs_max`` to the highest peak in any year (so never above 0).
+    """
+    mean = rd.daily["demand_mean_mw"]
+    peak = rd.daily["demand_peak_mw"]
+    energy = mean.groupby(mean.index.year).mean() * 8760 / 1e6
+    peak = peak.groupby(peak.index.year).max() / 1e3
+    frames = {
+        "demand_twh": energy,
+        "peak_gw": peak,
+        "demand_vs_mean": energy / energy.mean() - 1,
+        "peak_vs_max": peak / peak.max() - 1,
+    }
+    out = pd.DataFrame(
+        {
+            k: f.rename_axis(index="year", columns="region").T.stack()
+            for k, f in frames.items()
+        }
+    )
+    return out.reset_index()
+
+
+def demand_for_years(demand: pd.DataFrame, years) -> pd.DataFrame:
+    """Each region's average total demand and highest peak over ``years``.
+
+    Takes :func:`demand_by_year` output and returns the same columns, by region.
+    """
+    chosen = demand[demand["year"].isin(list(years))]
+    return chosen.groupby("region", sort=False).agg(
+        demand_twh=("demand_twh", "mean"),
+        peak_gw=("peak_gw", "max"),
+        demand_vs_mean=("demand_vs_mean", "mean"),
+        peak_vs_max=("peak_vs_max", "max"),
+    )
 
 
 def _years_as_text(frame: pd.DataFrame) -> pd.DataFrame:

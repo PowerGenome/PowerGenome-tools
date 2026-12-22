@@ -1160,6 +1160,11 @@ Step 1. See [Weather-Year Selection](weather_years.md) for the method.
       also shows how much worse the set scores than the best without them. With the
       robustness check on, a dashed **Most robust** card follows any best set that a
       different set beats on worst-case regret.
+    * **Total and peak demand vs. all 15 years**: how much demand each option keeps. The
+      top panel compares the recommended options, and any years you enter, for the whole
+      system; check **Show every single year** to add each year. Click an option to see it
+      for every model region in the lower panel. Hover a strip for TWh and GW. See
+      [how to read it](weather_years.md#total-and-peak-demand).
     * **Single-year ranking**: every year's score (lower is more typical), with and without
       temperature, and its worst region.
     * **Best sets of years**: the top five sets of each size.
