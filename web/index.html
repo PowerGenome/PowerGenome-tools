@@ -280,6 +280,134 @@
             margin: 6px 0 0 18px;
         }
 
+        /* Weather-year demand chart */
+        .wy-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px 18px;
+            margin: 10px 0 4px;
+            font-size: 12px;
+            color: var(--text-muted);
+        }
+
+        .wy-legend span { display: inline-flex; align-items: center; gap: 6px; }
+        .wy-legend i { display: inline-block; flex: none; }
+        .wy-key-range { width: 22px; height: 8px; border-radius: 2px; background: var(--border); }
+        .wy-key-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+        .wy-key-value { width: 2px; height: 16px; background: var(--navy); }
+
+        .wy-demand-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px 12px;
+            margin-top: 14px;
+        }
+
+        .wy-demand-head h4 { margin: 0; font-size: 13px; }
+
+        .wy-demand-head label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin: 0;
+            font-size: 12px;
+            font-weight: 400;
+            text-transform: none;
+            letter-spacing: 0;
+        }
+
+        .wy-demand-head select,
+        .wy-demand-head input { width: auto; margin: 0; }
+        #weatherYearDemand .wy-notes { margin-left: 0; }
+
+        /* Same gutter in both panels, so their axes line up. */
+        .wy-demand-scroll {
+            max-height: 420px;
+            margin-top: 6px;
+            overflow-y: auto;
+            scrollbar-gutter: stable;
+        }
+
+        .wy-demand-table {
+            width: 100%;
+            table-layout: fixed;
+            border-collapse: separate;
+            border-spacing: 0;
+            font-size: 12px;
+        }
+
+        .wy-demand-table thead {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            background: var(--surface);
+        }
+
+        .wy-demand-table th { padding: 0 6px 0 0; text-align: left; font-weight: 600; }
+        .wy-demand-table thead span { margin-left: 6px; font-weight: 400; color: var(--text-muted); }
+        .wy-demand-table thead tr:last-child th { border-bottom: 1px solid var(--border); }
+        .wy-demand-table thead tr:last-child th { padding: 0; }
+        .wy-demand-table .wy-col-name { width: 23%; }
+        .wy-demand-table .wy-col-pct { width: 72px; }
+        .wy-demand-table td { padding: 0; }
+        .wy-demand-table td.wy-pct {
+            padding: 0 14px 0 6px;
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .wy-demand-table tbody .wy-name {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-weight: 400;
+        }
+
+        .wy-demand-table .wy-name button {
+            width: 100%;
+            padding: 3px 6px;
+            border: 0;
+            border-left: 3px solid transparent;
+            background: none;
+            color: inherit;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .wy-demand-table .wy-name b { font-weight: 600; }
+        .wy-demand-table .wy-name small { display: block; font-size: 11px; color: var(--text-muted); }
+        .wy-demand-table .wy-active > * { background: var(--info-bg); }
+        .wy-demand-table .wy-active button { border-left-color: var(--blue); }
+        .wy-demand-table tbody tr:hover > * { background: var(--surface-2); }
+        .wy-demand-table svg { display: block; width: 100%; height: 22px; overflow: visible; }
+        .wy-demand-table svg.wy-axis { height: 14px; }
+        .wy-axis text { font-size: 10px; font-weight: 400; fill: var(--text-muted); text-anchor: middle; }
+        .wy-grid { stroke: var(--surface-3); }
+        .wy-zero { stroke: var(--border-strong); }
+        .wy-range { fill: var(--border); }
+        .wy-year { stroke: var(--text-faint); }
+        .wy-value { stroke: var(--navy); stroke-width: 2; }
+        .wy-dot { fill: var(--blue); stroke: var(--surface); stroke-width: 1.5; }
+
+        #weatherDemandTip {
+            position: fixed;
+            z-index: 3000;
+            max-width: 320px;
+            padding: 7px 10px;
+            border-radius: var(--radius);
+            background: var(--navy);
+            color: #fff;
+            font-size: 12px;
+            line-height: 1.45;
+            white-space: pre-line;
+            pointer-events: none;
+        }
+
+        #weatherDemandTip::first-line { font-weight: 600; }
+
         .nav-step .step-num {
             display: inline-flex;
             align-items: center;
@@ -3313,6 +3441,28 @@
         window.getBAsInBounds = function (bounds) {
             return [];
         };
+    </script>
+
+    <!-- Weather-year demand chart: one tooltip, following the pointer -->
+    <div id="weatherDemandTip" hidden></div>
+    <script>
+        (function () {
+            const tip = document.getElementById('weatherDemandTip');
+            const hide = () => { tip.hidden = true; };
+            document.addEventListener('pointermove', (event) => {
+                const strip = event.target.closest && event.target.closest('[data-wy-tip]');
+                if (!strip) return hide();
+                tip.textContent = strip.dataset.wyTip;
+                tip.hidden = false;
+                const x = Math.min(event.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+                const below = event.clientY + 16;
+                const fits = below + tip.offsetHeight < window.innerHeight - 8;
+                tip.style.left = Math.max(8, x) + 'px';
+                tip.style.top = (fits ? below : event.clientY - tip.offsetHeight - 12) + 'px';
+            });
+            document.addEventListener('scroll', hide, true);
+            document.documentElement.addEventListener('pointerleave', hide);
+        })();
     </script>
 
     <!-- Wizard Logic -->

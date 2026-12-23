@@ -390,7 +390,9 @@ def main() -> int:
                 pass
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(args.out, index=False)
+    # The web app reads this with fastparquet, which can't read the version 2 data
+    # pages that pyarrow 27 and later write by default.
+    df.to_parquet(args.out, index=False, engine="pyarrow", data_page_version="1.0")
 
     print(f"Wrote {len(df):,} option rows to {args.out}")
     return 0

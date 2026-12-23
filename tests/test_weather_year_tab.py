@@ -442,3 +442,132 @@ def test_workflow_saves_weather_year_controls(app):
 
 def test_pyscript_loads_weather_year_module():
     assert '"./weather_year_utils.py"' in (WEB / "pyscript.toml").read_text()
+
+
+# ---------------------------------------------------------------------------
+# Demand chart
+# ---------------------------------------------------------------------------
+
+
+@needs_data
+def test_demand_by_year_references(app, selection):
+    wy = app.wy
+    demand = wy.demand_by_year(selection.region_data)
+    assert set(demand["region"]) == {"CA & <South>", "NW", wy.SYSTEM}
+    assert len(demand) == 3 * 15
+    by_region = demand.groupby("region")
+    assert by_region["demand_vs_mean"].mean().abs().max() < 1e-9
+    assert (by_region["peak_vs_max"].max() == 0).all()
+    # Regions' energy adds to the system's; coincident peaks don't exceed the sum.
+    energy = demand.pivot(index="year", columns="region", values="demand_twh")
+    peak = demand.pivot(index="year", columns="region", values="peak_gw")
+    parts = ["CA & <South>", "NW"]
+    assert (energy[parts].sum(axis=1) - energy[wy.SYSTEM]).abs().max() < 1e-6
+    assert (peak[wy.SYSTEM] <= peak[parts].sum(axis=1) + 1e-6).all()
+
+    chosen = wy.demand_for_years(demand, [2011, 2021]).loc["NW"]
+    assert chosen["demand_twh"] == pytest.approx(energy.loc[[2011, 2021], "NW"].mean())
+    assert chosen["peak_gw"] == pytest.approx(peak.loc[[2011, 2021], "NW"].max())
+    everything = wy.demand_for_years(demand, selection.years)
+    assert everything[["demand_vs_mean", "peak_vs_max"]].abs().max().max() < 1e-9
+
+
+@needs_data
+def test_demand_by_year_uses_utc_weather_years(app):
+    """Colorado's 2017 local New Year's Eve peak is in weather year 2018."""
+    wy = app.wy
+    raw = pd.read_parquet(DATA_DIR / "state_hourly_demand.parquet")
+    year = pd.to_datetime(raw["utc_hour"].astype("int64"), unit="h").dt.year
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    rd = wy.aggregate_regions(data, {"E": ["CO_E"], "W": ["CO_W"]})
+    demand = wy.demand_by_year(rd).pivot(index="year", columns="region")
+    share = data.zones.loc[["CO_E", "CO_W"], "state_demand_share"]
+    state = raw["CO"].groupby(year)
+    for region, s in {
+        "E": share.iloc[0],
+        "W": share.iloc[1],
+        "System": share.sum(),
+    }.items():
+        peak = state.max() * s / 1e3
+        assert demand["peak_gw"][region].to_numpy() == pytest.approx(peak.to_numpy())
+        energy = state.sum() * s / 1e6
+        assert demand["demand_twh"][region].to_numpy() == pytest.approx(
+            energy.to_numpy()
+        )
+    assert demand["peak_vs_max"]["E"][2018] == pytest.approx(-0.0868, abs=1e-4)
+
+    # Without the hourly file, the daily data still give every year.
+    data.state_demand = None
+    fallback = wy.demand_by_year(wy.aggregate_regions(data, {"E": ["CO_E"]}))
+    assert len(fallback) == 15
+
+
+@needs_data
+def test_demand_chart_html(app, selection):
+    demand = app.wy.demand_by_year(selection.region_data)
+    page = app.weather_demand_html(
+        selection, demand, [2011, 2021], entered=[2011, 2021]
+    )
+    assert "By model region: 2011, 2021" in page
+    assert page.count('aria-pressed="true"') == 1
+    assert "CA &amp; &lt;South&gt;" in page and "<South>" not in page
+    for tag in ("table", "tr", "th", "td", "svg", "div"):
+        assert len(re.findall(rf"<{tag}\b", page)) == page.count(f"</{tag}>")
+    # Two highlighted years in each of two measures, for the option and each region.
+    regions = page[page.index("By model region") :]
+    assert regions.count('class="wy-dot"') == 2 * 2 * 2
+    singles = app.weather_demand_html(selection, demand, [2018], singles=True)
+    for year in selection.years:
+        assert singles.count(f"viewWeatherDemand('{year}')") == 1
+
+
+@needs_data
+def test_demand_chart_sorting(app, selection):
+    demand = app.wy.demand_by_year(selection.region_data)
+    values = app.wy.demand_for_years(demand, [2018]).drop(index="System")
+
+    def first(sort):
+        page = app.weather_demand_html(selection, demand, [2018], sort=sort)
+        rows = page[page.index("By model region") :]
+        return "NW" if rows.index('title="NW"') < rows.index('title="CA ') else "CA"
+
+    assert values["peak_vs_max"].idxmin().startswith(first("peak"))
+    assert values["demand_vs_mean"].abs().idxmax().startswith(first("demand"))
+    assert first("name") == "CA"
+
+
+@needs_data
+def test_demand_chart_single_region_has_no_region_panel(app):
+    wy = app.wy
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    sel = wy.select_weather_years(data, {"NW": ["WA_W", "OR_W"]}, sizes=(1,))
+    page = app.weather_demand_html(sel, wy.demand_by_year(sel.region_data), [2018])
+    assert "NW: compare options" in page and "By model region" not in page
+
+
+@needs_data
+def test_demand_chart_follows_entered_years(app, dom, clean_state, monkeypatch):
+    for name in ("weather_demand", "weather_demand_years", "weather_demand_input"):
+        monkeypatch.setattr(clean_state, name, None)
+    wy = app.wy
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    sel = wy.select_weather_years(data, {"NW": ["WA_W"], "CA": ["CA_N"]}, sizes=(1, 2))
+    clean_state.weather_selection = sel
+    clean_state.weather_demand = wy.demand_by_year(sel.region_data)
+    clean_state.weather_demand_years = default = app._default_demand_years(sel)
+    assert len(default) == 2
+    doc = dom(weatherYearSelection="", weatherYearDemand="")
+    app.use_weather_years("2008, 2018")
+    chart = doc.elements["weatherYearDemand"]
+    assert "By model region: 2008, 2018" in chart.innerHTML
+    assert clean_state.weather_demand_input == [2008, 2018]
+    app.use_weather_years("20")  # invalid while typing: the chart stays as it was
+    assert clean_state.weather_demand_years == [2008, 2018]
+    app.use_weather_years("")
+    assert clean_state.weather_demand_years == default
+
+
+def test_signed_pct(app):
+    assert app._signed_pct(0.0123) == "+1.2%"
+    assert app._signed_pct(-0.1) == "\N{MINUS SIGN}10.0%"
+    assert app._signed_pct(-0.0001) == "0.0%"
