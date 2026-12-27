@@ -54,6 +54,22 @@ test.describe('Weather Years step', () => {
         const setting = `weather_year: [${twoYears}]`;
         await expect(page.locator('#weatherYearPreview')).toHaveText(setting);
 
+        // The demand chart follows the chosen years, by option and by region.
+        const demand = page.locator('#weatherYearDemand');
+        const tables = demand.locator('.wy-demand-table');
+        await expect(demand).toContainText(`By model region: ${twoYears}`);
+        await expect(tables.nth(1).locator('tbody tr')).toHaveCount(2);
+        await demand.getByLabel('Show every single year').check();
+        await demand.getByRole('button', { name: /^2022/ }).click();
+        await expect(demand).toContainText('By model region: 2022');
+        await expect(demand.locator('button[aria-pressed="true"]')).toBeFocused();
+        await demand.locator('#weatherDemandSort').selectOption('name');
+        await expect(tables.nth(1).locator('tbody th').first()).toHaveText('CAISO');
+        await tables.nth(1).locator('.wy-strip').first().hover();
+        await expect(page.locator('#weatherDemandTip')).toContainText('TWh');
+        // Exploring the chart doesn't change the years to export.
+        await expect(page.locator('#weatherYearSelection')).toHaveValue(twoYears);
+
         // Invalid years are flagged.
         await page.locator('#weatherYearSelection').fill('2014');
         await expect(page.locator('#weatherYearPreview')).toHaveClass(/error/);
