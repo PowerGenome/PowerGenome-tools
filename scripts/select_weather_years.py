@@ -104,6 +104,12 @@ def main(
     (output / "summary.md").write_text(wy.summary_markdown(sel))
 
     typer.echo(f"Wrote {output}/ (summary.md and CSVs)")
+    for row in sel.undercounts.to_dict("records"):
+        typer.secho(
+            "Warning: " + wy.undercount_message(row, len(region_map)),
+            fg=typer.colors.YELLOW,
+            err=True,
+        )
     for n, g in sel.subsets.groupby("n_years"):
         best = g.sort_values("rank").iloc[0]["weather_years"]
         typer.echo(f"# {wy.set_label(n, sel.required).lower()}")

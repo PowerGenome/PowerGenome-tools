@@ -676,3 +676,125 @@ def test_selection_csvs(wecc):
         "extreme_weeks.csv",
     }
     assert "2018" in files["year_subsets.csv"].splitlines()[1]
+
+
+# ---------------------------------------------------------------------------
+# Known demand undercounts
+# ---------------------------------------------------------------------------
+
+
+def test_undercount_table_is_well_formed():
+    table = wy.undercount_table()
+    assert list(table.columns) == [c for c in wy.UNDERCOUNT_COLUMNS if c != "regions"]
+    years = set(range(2007, 2014)) | set(range(2016, 2024))
+    assert table["weather_year"].isin(years).all()
+    for row in wy.DEMAND_UNDERCOUNTS:
+        start, end = pd.Timestamp(row["start"]), pd.Timestamp(row["end"])
+        assert start <= end and start.year == end.year == row["weather_year"]
+        assert all(
+            s == wy.ALL_STATES or (len(s) == 2 and s.isupper()) for s in row["states"]
+        )
+    peak = table[table["affects_peak"]]["event"].tolist()
+    assert peak == [
+        "Winter Storm Uri load shedding",
+        "Winter Storm Elliott rolling blackouts",
+    ]
+
+
+def test_texas_in_2021_warns_about_uri_at_peak():
+    found = wy.demand_undercounts({"ERCOT": ["TX"]}, [2021])
+    assert found["event"].tolist() == ["Winter Storm Uri load shedding"]
+    row = found.iloc[0]
+    assert row["affects_peak"]
+    assert row["states"] == ["TX"] and row["regions"] == ["ERCOT"]
+    message = wy.undercount_message(row)
+    assert "2021 weather" in message and "Feb 15–19, 2021" in message
+    assert "metered" in message and "calibration" in message
+    assert "Peak demand" in message and "resource adequacy" in message
+
+
+def test_texas_in_2019_has_no_warning():
+    assert wy.demand_undercounts({"ERCOT": ["TX"]}, [2019]).empty
+    assert wy.demand_undercounts({"ERCOT": ["TX"]}, [2017, 2019]).empty
+
+
+def test_multi_state_region_with_florida_warns_about_irma():
+    found = wy.demand_undercounts(
+        {"Southeast": ["AL", "FL", "GA"], "ERCOT": ["TX"]}, [2017, 2019]
+    )
+    assert found["event"].tolist() == ["Hurricane Irma"]
+    row = found.iloc[0]
+    assert row["states"] == ["FL"] and row["regions"] == ["Southeast"]
+    assert not row["affects_peak"]
+    message = wy.undercount_message(row)
+    assert "44% below expected" in message and "mostly lowers energy" in message
+
+
+def test_covid_warns_every_region_without_peak_wording():
+    regions = {"A": ["WY"], "B": ["CA"], "C": ["NM", "TX"]}
+    found = wy.demand_undercounts(regions, [2020])
+    assert found["event"].tolist() == ["COVID-19 lockdowns"]
+    row = found.iloc[0]
+    assert row["regions"] == ["A", "B", "C"] and row["states"] == [wy.ALL_STATES]
+    assert not row["affects_peak"]
+    message = wy.undercount_message(row)
+    assert "every state; model regions A, B, C" in message
+    assert "Peak demand" not in message
+    many = {f"R{i}": ["CA"] for i in range(5)}
+    row = wy.demand_undercounts(many, [2020]).iloc[0]
+    assert "all 5 model regions" in wy.undercount_message(row, n_regions=5)
+
+
+def test_region_states_and_peak_events_first():
+    states = wy.region_states(
+        {"TVA": ["z1", "z2"], "FL": ["z3"]}, {"z1": "TN", "z2": "KY", "z3": "FL"}
+    )
+    assert states == {"TVA": ["KY", "TN"], "FL": ["FL"]}
+    found = wy.demand_undercounts(states, [2022])
+    assert found["event"].tolist() == [
+        "Winter Storm Elliott rolling blackouts",
+        "Hurricane Ian",
+    ]
+    assert found.iloc[0]["states"] == ["TN", "KY"]
+    assert wy.undercount_notes(found, [2022]) == [
+        "2022 Hurricane Ian (FL)",
+        "2022 Winter Storm Elliott rolling blackouts (TN, KY; peak understated)",
+    ]
+    assert wy.undercount_notes(found, [2021]) == []
+    comment = wy.undercount_yaml_comment(found)
+    assert comment.startswith("#   Known demand undercounts")
+    assert all(line.startswith("#") for line in comment.splitlines())
+    assert wy.undercount_yaml_comment(found.iloc[:0]) == ""
+
+
+def test_selection_reports_undercounts_for_candidate_years():
+    data = synthetic_weather_data()
+    data.zones["st"] = ["TX", "OK"]
+    sel = wy.select_weather_years(data, {"A": ["A"], "B": ["B"]}, sizes=(1,))
+    assert sel.undercounts.empty
+    data.zones["st"] = ["FL", "OK"]
+    sel = wy.select_weather_years(data, {"A": ["A"], "B": ["B"]}, sizes=(1,))
+    assert sel.undercounts.empty  # 2009-2011 have no known undercounts
+
+
+@needs_data
+def test_texas_selection_warns_in_report_and_csv():
+    data = wy.load_weather_data(DATA_DIR, "z90")
+    region_map = {"ERCOT": ["TX_N", "TX_W", "TX_S", "TX_HOU"], "FL": ["FL_N", "FL_S"]}
+    sel = wy.select_weather_years(
+        data, region_map, years=[2017, 2019, 2021], sizes=(1, 2)
+    )
+    assert sel.undercounts["event"].tolist() == [
+        "Winter Storm Uri load shedding",
+        "Hurricane Irma",
+    ]
+    assert sel.undercounts["regions"].tolist() == [["ERCOT"], ["FL"]]
+    summary = wy.summary_markdown(sel)
+    assert "> **Warning:** 2021 weather: Winter Storm Uri" in summary
+    assert summary.index("**Warning:**") < summary.index("## Recommendation")
+    assert "## Known demand undercounts" in summary
+    assert "| 2017 | Hurricane Irma |" in summary
+    csv = wy.selection_csvs(sel)["demand_undercounts.csv"]
+    assert "Winter Storm Uri load shedding" in csv and "ERCOT" in csv
+    recommendation = summary.split("## Single-year ranking")[0]
+    assert "known demand undercounts: 20" in recommendation
